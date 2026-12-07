@@ -1,0 +1,11 @@
+node_modules/
+dist/
+bin/
+coverage/
+.pulumi/
+.env
+.env.*
+*.pem
+*.key
+CLAUDE.local.md
+.claude/settings.local.json
