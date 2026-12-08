@@ -40,7 +40,7 @@ export function createApp(args: AppArgs) {
 /**
  * The verdict log: one JSON line per verdict, the audit record and the SIEM
  * pickup point (RFC-0001 section 4). Private, encrypted, TLS-only, versioned
- * so an overwrite or delete can be recovered for 30 days, and expired by a
+ * so an overwrite or delete can be recovered for 90 days, and expired by a
  * lifecycle rule. `forceDestroy` lets the app stack be torn down and rebuilt
  * on demand; a real audit log would use Object Lock instead.
  */
@@ -81,7 +81,7 @@ export function createVerdictLog(prefix: string, retentionDays: number, opts: pu
         status: "Enabled",
         filter: {},
         expiration: { days: retentionDays },
-        noncurrentVersionExpiration: { noncurrentDays: 30 },
+        noncurrentVersionExpiration: { noncurrentDays: 90 },
         abortIncompleteMultipartUpload: { daysAfterInitiation: 1 },
       },
     ],
