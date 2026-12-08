@@ -1,0 +1,13 @@
+name: edge-triage
+description: The edge-triage service. Deployed only by the pipeline (AGENTS.md section 1).
+runtime:
+  name: nodejs
+  options:
+    packagemanager: npm
+config:
+  # Every AWS resource must use the tagged provider in src/app.ts. With the
+  # default provider disabled, a resource that forgets it fails at preview
+  # instead of landing in AWS without tags.
+  pulumi:disable-default-providers:
+    value:
+      - aws

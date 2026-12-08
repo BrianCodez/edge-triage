@@ -4,7 +4,8 @@
   "description": "Triage for the web traffic a firewall lets through, on AWS.",
   "license": "MIT",
   "workspaces": [
-    "infra/bootstrap"
+    "infra/bootstrap",
+    "infra/app"
   ],
   "engines": {
     "node": ">=22"

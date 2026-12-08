@@ -1,0 +1,5 @@
+encryptionsalt: v1:I/QQLcvgZIY=:v1:0CVvVa6W2jb3xvmK:YOa4e8v1hvpurIQD3u9WIz6IKwRnZQ==
+config:
+  aws:region: us-east-1
+  edge-triage:team: platform
+  edge-triage:verdictRetentionDays: "30"
