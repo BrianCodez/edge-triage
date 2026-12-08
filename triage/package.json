@@ -1,0 +1,16 @@
+{
+  "name": "@edge-triage/triage",
+  "private": true,
+  "description": "The triage function: fixed rules first, the model for the gray area, one verdict record per suspicious request.",
+  "main": "src/handler.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1186.0",
+    "@aws-sdk/client-s3": "^3.1186.0"
+  },
+  "devDependencies": {
+    "@types/aws-lambda": "^8.10.164"
+  }
+}

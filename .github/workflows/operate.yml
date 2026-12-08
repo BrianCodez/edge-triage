@@ -26,4 +26,5 @@ jobs:
     with:
       stack: ${{ inputs.stack }}
       command: ${{ inputs.action == 'tear down' && 'destroy' || 'up' }}
+      smoke: ${{ inputs.action == 'spin up' }}
     secrets: inherit

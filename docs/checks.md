@@ -10,6 +10,8 @@ Every rule in [AGENTS.md](../AGENTS.md) marked **(checked)**, and every review c
 | Resource prefix | App resources are named `edge-triage-<stack>-*`, the only names the deploy role may manage | `infra/app/test/app.test.ts` | `npm test` |
 | GitHub trust | Role trust names exact `sub` claims for this repository, never wildcards | `infra/bootstrap/test/policies.test.ts` | `npm test` |
 | Deploy role ceiling | The deploy role creates roles only with the permissions boundary, and the boundary allows one model | `infra/bootstrap/test/policies.test.ts` | `npm test` |
+| Triage rules | Scanner user agents, path traversal (including multiply encoded), bursts, redaction and the one-verdict-per-request handler behave as specified (AGENTS.md 5) | `triage/test/*.test.ts` | `npm test` |
+| One verdict per suspicious request | Each suspicious request WAF lets through gets exactly one verdict within 5 minutes, and normal requests get none | Smoke test after every `dev` deploy and every spin-up (`.github/workflows/pulumi.yml`) | `npm run smoke -- --stack dev` |
 | AWS matches the code | After every `pulumi up`, a preview must show no changes | `Confirm AWS now matches the code` step in `.github/workflows/pulumi.yml` | `pulumi preview --expect-no-changes` |
 
 ## Adding a check

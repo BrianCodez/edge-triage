@@ -16,24 +16,40 @@ const one = (type: string) => {
   return found[0];
 };
 
+/** Every Pulumi resource reachable from the object createApp returns. */
+const resourcesIn = (value: unknown): pulumi.Resource[] =>
+  pulumi.Resource.isInstance(value) ? [value] : value && typeof value === "object" ? Object.values(value).flatMap(resourcesIn) : [];
+
 beforeAll(async () => {
   pulumi.runtime.setMocks(
     {
       newResource: (args) => {
         registered.push(args);
         const physical = `${args.name}-abc1234`;
-        return { id: `${physical}-id`, state: { ...args.inputs, bucket: args.inputs.bucket ?? physical, arn: `arn:aws:s3:::${physical}` } };
+        return {
+          id: `${physical}-id`,
+          state: { ...args.inputs, bucket: args.inputs.bucket ?? physical, name: args.inputs.name ?? physical, arn: `arn:mock:${physical}`, version: "1" },
+        };
       },
-      call: (args) => args.inputs,
+      call: (args) => (args.token === "aws:index/getCallerIdentity:getCallerIdentity" ? { accountId: "000000000000" } : args.inputs),
     },
     "edge-triage",
     STACK,
     true,
   );
   const { createApp } = await import("../src/app");
-  const app = createApp({ stack: STACK, region: "us-east-1", team: "platform", verdictRetentionDays: 30 });
+  const app = createApp({
+    stack: STACK,
+    region: "us-east-1",
+    team: "platform",
+    verdictRetentionDays: 30,
+    triageCode: new pulumi.asset.AssetArchive({ "index.js": new pulumi.asset.StringAsset("exports.handler = async () => {};") }),
+    burstPerMinute: 30,
+    sourceHeader: "x-forwarded-for",
+    logRetentionDays: 14,
+  });
   // Wait until every resource has been registered with the mock engine.
-  await Promise.all([app.provider, ...Object.values(app.verdictLog)].map((r) => outputValue(r.urn)));
+  await Promise.all(resourcesIn(app).map((r) => outputValue(r.urn)));
 });
 
 describe("tagging", () => {
@@ -57,6 +73,15 @@ describe("tagging", () => {
 });
 
 describe("naming", () => {
+  it("gives explicitly named log groups the edge-triage-<stack>- prefix the deploy role may manage", () => {
+    // Caught by the IAM policy simulator before the first M3 deploy: a WAF log
+    // group named aws-waf-logs-edge-triage-dev (no trailing "-") fell outside the
+    // deploy role's aws-waf-logs-edge-triage-dev-* permission.
+    const names = ofType("aws:cloudwatch/logGroup:LogGroup").map((g) => g.inputs.name as string);
+    expect(names.length).toBeGreaterThan(0);
+    for (const n of names) expect(n).toContain(`edge-triage-${STACK}-`);
+  });
+
   it("prefixes every resource with edge-triage-<stack>- so the deploy role can manage it", () => {
     for (const r of registered.filter((x) => x.type.startsWith("aws:"))) {
       expect(r.name).toMatch(new RegExp(`^edge-triage-${STACK}-`));
@@ -93,5 +118,58 @@ describe("verdict log bucket", () => {
     expect(policy.Statement).toContainEqual(
       expect.objectContaining({ Effect: "Deny", Condition: { Bool: { "aws:SecureTransport": "false" } } }),
     );
+  });
+});
+
+describe("triage function", () => {
+  it("runs under the permissions boundary from the bootstrap stack", () => {
+    const role = ofType("aws:iam/role:Role").find((r) => r.name === `edge-triage-${STACK}-triage-role`)!;
+    expect(role.inputs.permissionsBoundary).toBe("arn:aws:iam::000000000000:policy/edge-triage-workload-boundary");
+  });
+
+  it("grants only what triage needs, with no wildcard actions", () => {
+    const policy = parse(one("aws:iam/rolePolicy:RolePolicy").inputs.policy);
+    const actions = policy.Statement.flatMap((s: { Action: string[] }) => s.Action);
+    expect(actions.sort()).toEqual(["dynamodb:UpdateItem", "logs:CreateLogStream", "logs:PutLogEvents", "s3:PutObject", "sqs:SendMessage"]);
+  });
+
+  it("publishes versions and is invoked through the live alias", () => {
+    const fn = one("aws:lambda/function:Function").inputs;
+    expect(fn).toMatchObject({ runtime: "nodejs24.x", architectures: ["arm64"], publish: true });
+    expect(fn.environment.variables).toMatchObject({ STACK, SOURCE_HEADER: "x-forwarded-for", BURST_PER_MINUTE: "30" });
+    expect(one("aws:lambda/alias:Alias").inputs.name).toBe("live");
+    expect(one("aws:lambda/permission:Permission").inputs).toMatchObject({ principal: "logs.amazonaws.com", qualifier: "live" });
+  });
+
+  it("sends batches that still fail after two retries to the dead-letter queue", () => {
+    const cfg = one("aws:lambda/functionEventInvokeConfig:FunctionEventInvokeConfig").inputs;
+    expect(cfg.maximumRetryAttempts).toBe(2);
+    expect(cfg.destinationConfig.onFailure.destination).toMatch(/triage-dlq/);
+  });
+});
+
+describe("firewall", () => {
+  it("checks the block list first, by the forwarded source address, then AWS managed rules", () => {
+    const rules = one("aws:wafv2/webAcl:WebAcl").inputs.rules;
+    expect(rules.map((r: { name: string }) => r.name)).toEqual(["block-list", "aws-AWSManagedRulesCommonRuleSet", "aws-AWSManagedRulesKnownBadInputsRuleSet"]);
+    expect(rules[0].statement.ipSetReferenceStatement.ipSetForwardedIpConfig).toMatchObject({ headerName: "X-Forwarded-For", fallbackBehavior: "NO_MATCH" });
+  });
+
+  it("logs only allowed requests, with credentials removed", () => {
+    const logging = one("aws:wafv2/webAclLoggingConfiguration:WebAclLoggingConfiguration").inputs;
+    const redacted = logging.redactedFields.map((f: { singleHeader: { name: string } }) => f.singleHeader.name);
+    expect(redacted).toEqual(["authorization", "cookie"]);
+    expect(logging.loggingFilter.defaultBehavior).toBe("DROP");
+    const kept = logging.loggingFilter.filters[0].conditions.map((c: { actionCondition: { action: string } }) => c.actionCondition.action);
+    expect(kept).toEqual(["ALLOW", "COUNT"]);
+  });
+
+  it("names the WAF log group with the prefix WAF requires", () => {
+    const groups = ofType("aws:cloudwatch/logGroup:LogGroup").map((g) => g.inputs.name);
+    expect(groups).toContain(`aws-waf-logs-edge-triage-${STACK}-requests`);
+  });
+
+  it("throttles the test API", () => {
+    expect(one("aws:apigateway/methodSettings:MethodSettings").inputs.settings).toMatchObject({ throttlingRateLimit: 20, throttlingBurstLimit: 40 });
   });
 });
