@@ -7,16 +7,21 @@ These rules apply to any coding agent working in this repository. They also appl
 - Do not create, change or delete AWS resources from a terminal or the console.
 - Do not run `pulumi up` or `pulumi destroy` against a shared stack. The pipeline does that.
 - `pulumi preview` is allowed at any time.
+- One exception: the bootstrap stack (`infra/bootstrap`) creates the pipeline's own identity, so it is applied from a workstation, from `main`, after a human approves the run.
 
 ## 2. Permission tiers
 
 | Tier | Who | Allowed |
 |---|---|---|
 | 0 Read | Any agent | Read code, logs, previews and AWS read-only calls |
-| 1 Propose | Any agent | Edit files on a branch, run tests, run `pulumi preview`, open a pull request |
-| 2 Decide | Human only | Merge to `main`, approve the production environment, change IAM trust, budgets, branch rules or secrets |
+| 1 Build | Any agent | Edit files on a branch, run tests, run `pulumi preview`, open a pull request, and merge it once the work is approved and its checks pass |
+| 2 Decide | Human only | Approve the work, approve the production environment, approve changes to IAM trust, budgets, branch rules or secrets |
 
-An agent that needs a Tier 2 action stops and asks.
+The human makes the decision; an agent may carry it out. Once a change is approved, the agent can press merge or run the approved bootstrap apply without waiting for the human to do it.
+
+A change counts as approved when the human has given an explicit go-ahead for it, or when it is part of work the human asked for (such as a milestone issue) and contains no Tier 2 change that still needs its own approval.
+
+An agent that needs a Tier 2 decision stops and asks.
 
 ## 3. Cost guardrails
 
