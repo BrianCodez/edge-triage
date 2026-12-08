@@ -1,0 +1,37 @@
+# A merge to main deploys dev, then production after an approval.
+name: deploy
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run check
+
+  dev:
+    needs: checks
+    uses: ./.github/workflows/pulumi.yml
+    with:
+      stack: dev
+    secrets: inherit
+
+  production:
+    needs: dev
+    uses: ./.github/workflows/pulumi.yml
+    with:
+      stack: production
+    secrets: inherit

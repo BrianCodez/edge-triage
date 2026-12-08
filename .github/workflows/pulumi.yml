@@ -1,0 +1,69 @@
+# The one place deploy logic lives. Called by deploy.yml (on merge) and
+# operate.yml (manual spin up / tear down). Runs inside the GitHub environment
+# named after the stack, which is the only way to reach the deploy role, and
+# production waits for an approval.
+name: pulumi
+
+on:
+  workflow_call:
+    inputs:
+      stack:
+        description: dev or production
+        type: string
+        required: true
+      command:
+        description: up or destroy
+        type: string
+        default: up
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  pulumi:
+    name: ${{ inputs.command }} ${{ inputs.stack }}
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.stack }}
+    concurrency:
+      group: pulumi-${{ inputs.stack }}
+      cancel-in-progress: false # Never interrupt a running pulumi up.
+    env:
+      STACK: ${{ inputs.stack }}
+      COMMAND: ${{ inputs.command }}
+      PULUMI_BACKEND_URL: ${{ vars.PULUMI_BACKEND_URL }}
+      PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+      PULUMI_SKIP_UPDATE_CHECK: "true"
+    steps:
+      - name: Check inputs
+        run: |
+          case "$STACK" in dev|production) ;; *) echo "::error::unknown stack: $STACK"; exit 1 ;; esac
+          case "$COMMAND" in up|destroy) ;; *) echo "::error::unknown command: $COMMAND"; exit 1 ;; esac
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          role-session-name: ${{ inputs.command }}-${{ inputs.stack }}-${{ github.run_id }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+
+      - name: pulumi up
+        if: inputs.command == 'up'
+        working-directory: infra/app
+        run: pulumi up --stack "$STACK" --yes --non-interactive --color never --suppress-progress
+
+      - name: Confirm AWS now matches the code
+        if: inputs.command == 'up'
+        working-directory: infra/app
+        run: pulumi preview --stack "$STACK" --expect-no-changes --non-interactive --color never --suppress-progress
+
+      - name: pulumi destroy
+        if: inputs.command == 'destroy'
+        working-directory: infra/app
+        run: pulumi destroy --stack "$STACK" --yes --non-interactive --color never --suppress-progress
