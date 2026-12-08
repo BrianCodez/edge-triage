@@ -12,7 +12,7 @@
 import * as aws from "@pulumi/aws";
 import * as github from "@pulumi/github";
 import * as pulumi from "@pulumi/pulumi";
-import { deployPolicy, GITHUB_OIDC_HOST, githubTrustPolicy, previewPolicy, Scope, workloadBoundary } from "./src/policies";
+import { deployPolicy, GITHUB_OIDC_HOST, GitHubRepo, githubSubject, githubTrustPolicy, previewPolicy, Scope, workloadBoundary } from "./src/policies";
 import { budgetNotifications, PROJECT_SERVICES } from "./src/budget";
 
 const config = new pulumi.Config();
@@ -110,6 +110,16 @@ new aws.budgets.Budget("edge-triage", {
 // ---------------------------------------------------------------------------
 // GitHub Actions to AWS trust (OIDC). No access keys exist anywhere.
 // ---------------------------------------------------------------------------
+const gh = new github.Provider("github", { owner: githubOwner }); // Token comes from GITHUB_TOKEN at run time.
+
+// The repository's permanent numeric IDs, for GitHub's immutable OIDC subjects.
+const repo: pulumi.Output<GitHubRepo> = pulumi
+  .all([
+    github.getUserOutput({ username: githubOwner }, { provider: gh }).id,
+    github.getRepositoryOutput({ fullName: githubRepo }, { provider: gh }).repoId,
+  ])
+  .apply(([ownerId, repoId]) => ({ owner: githubOwner, ownerId: Number(ownerId), name: githubRepoName, repoId }));
+
 const githubOidc = new aws.iam.OpenIdConnectProvider("github-actions", {
   url: `https://${GITHUB_OIDC_HOST}`,
   clientIdLists: ["sts.amazonaws.com"],
@@ -132,13 +142,12 @@ const boundary = new aws.iam.Policy("workload-boundary", {
   policy: scope.apply((s) => JSON.stringify(workloadBoundary(s))),
 });
 
-const repoSub = (suffix: string) => `repo:${githubRepo}:${suffix}`;
 
 const previewRole = new aws.iam.Role("github-preview", {
   name: "edge-triage-github-preview",
   description: "GitHub Actions: pull-request previews and the nightly drift check. Read-only.",
-  assumeRolePolicy: githubOidc.arn.apply((arn) =>
-    JSON.stringify(githubTrustPolicy(arn, [repoSub("pull_request"), repoSub("ref:refs/heads/main")])),
+  assumeRolePolicy: pulumi.all([githubOidc.arn, repo]).apply(([arn, r]) =>
+    JSON.stringify(githubTrustPolicy(arn, [githubSubject(r, "pull_request"), githubSubject(r, "ref:refs/heads/main")])),
   ),
   maxSessionDuration: 3600,
 });
@@ -152,8 +161,8 @@ new aws.iam.RolePolicy("github-preview", {
 const deployRole = new aws.iam.Role("github-deploy", {
   name: "edge-triage-github-deploy",
   description: "GitHub Actions: pulumi up on the app stacks, only from the dev and production environments.",
-  assumeRolePolicy: githubOidc.arn.apply((arn) =>
-    JSON.stringify(githubTrustPolicy(arn, appStacks.map((stack) => repoSub(`environment:${stack}`)))),
+  assumeRolePolicy: pulumi.all([githubOidc.arn, repo]).apply(([arn, r]) =>
+    JSON.stringify(githubTrustPolicy(arn, appStacks.map((stack) => githubSubject(r, `environment:${stack}`)))),
   ),
   maxSessionDuration: 3600,
 });
@@ -169,7 +178,6 @@ new aws.iam.RolePolicy("github-deploy", {
 // checks pass. No bypass list, so it applies to admins too. Approvals stay at
 // 0 because Brian is the only human reviewer.
 // ---------------------------------------------------------------------------
-const gh = new github.Provider("github", { owner: githubOwner }); // Token comes from GITHUB_TOKEN at run time.
 const GITHUB_ACTIONS_APP_ID = 15368; // Required checks must come from GitHub Actions, not any app posting that name.
 
 new github.RepositoryRuleset(
