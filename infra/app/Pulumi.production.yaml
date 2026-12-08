@@ -1,0 +1,5 @@
+encryptionsalt: v1:kaTF+U3+crA=:v1:2+RTzpBn/5PZ/er1:pkZwU+DCevGcWl/KGcveZy5NQYhLew==
+config:
+  aws:region: us-east-1
+  edge-triage:team: platform
+  edge-triage:verdictRetentionDays: "365"

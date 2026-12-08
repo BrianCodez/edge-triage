@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { deployPolicy, githubTrustPolicy, previewPolicy, Scope, Statement, workloadBoundary } from "../src/policies";
+import { deployPolicy, githubSubject, githubTrustPolicy, previewPolicy, Scope, Statement, workloadBoundary } from "../src/policies";
 
 const scope: Scope = {
   accountId: "000000000000",
@@ -17,16 +17,30 @@ const globMatch = (pattern: string, value: string) =>
   new RegExp(`^${pattern.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(value);
 
 describe("githubTrustPolicy", () => {
-  it("pins the audience and exact subjects", () => {
-    const doc = githubTrustPolicy("arn:aws:iam::000000000000:oidc-provider/token.actions.githubusercontent.com", [
-      "repo:owner/repo:pull_request",
-    ]);
-    const cond = doc.Statement[0].Condition.StringEquals;
-    expect(cond["token.actions.githubusercontent.com:aud"]).toBe("sts.amazonaws.com");
-    expect(cond["token.actions.githubusercontent.com:sub"]).toEqual(["repo:owner/repo:pull_request"]);
+  const repo = { owner: "owner", ownerId: 11, name: "repo", repoId: 22 };
+
+  it("builds subjects in GitHub's immutable-ID form", () => {
+    expect(githubSubject(repo, "pull_request")).toBe("repo:owner@11/repo@22:pull_request");
+    expect(githubSubject(repo, "environment:production")).toBe("repo:owner@11/repo@22:environment:production");
   });
 
-  it.each(["repo:owner/*", "repo:*:pull_request", "owner/repo:pull_request", ""])("refuses a loose subject: %s", (sub) => {
+  it("pins the audience and exact subjects", () => {
+    const sub = githubSubject(repo, "pull_request");
+    const doc = githubTrustPolicy("arn:aws:iam::000000000000:oidc-provider/token.actions.githubusercontent.com", [sub]);
+    const cond = doc.Statement[0].Condition.StringEquals;
+    expect(cond["token.actions.githubusercontent.com:aud"]).toBe("sts.amazonaws.com");
+    expect(cond["token.actions.githubusercontent.com:sub"]).toEqual([sub]);
+  });
+
+  it.each([
+    "repo:owner/*",
+    "repo:*:pull_request",
+    "owner/repo:pull_request",
+    "repo:owner/repo:pull_request", // name-only: a re-registered repo with the same name would match
+    "repo:owner@11/repo@22:*",
+    "repo:owner@11/repo@*:pull_request",
+    "",
+  ])("refuses a loose subject: %s", (sub) => {
     expect(() => githubTrustPolicy("arn", [sub])).toThrow();
   });
 

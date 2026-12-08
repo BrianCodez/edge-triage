@@ -45,17 +45,31 @@ const doc = (Statement: Statement[]): PolicyDocument => ({ Version: "2012-10-17"
 /** Name prefixes the app stacks may use, e.g. edge-triage-dev- and edge-triage-production-. */
 export const appPrefixes = (s: Scope): string[] => s.appStacks.map((stack) => `edge-triage-${stack}-`);
 
+export type GitHubRepo = { owner: string; ownerId: number; name: string; repoId: number };
+
+/**
+ * GitHub's OIDC subject in its immutable-ID form, e.g.
+ * `repo:owner@123/name@456:pull_request`. Names can be renamed or re-registered
+ * by someone else after a deletion ("repojacking"); numeric IDs are never
+ * reused, so a trust pinned to them cannot be inherited by a look-alike repo.
+ */
+export function githubSubject(repo: GitHubRepo, context: string): string {
+  return `repo:${repo.owner}@${repo.ownerId}/${repo.name}@${repo.repoId}:${context}`;
+}
+
+const IMMUTABLE_SUBJECT = /^repo:[\w.-]+@\d+\/[\w.-]+@\d+:(pull_request|ref:refs\/heads\/[\w./-]+|environment:[\w.-]+)$/;
+
 /**
  * Lets GitHub Actions assume a role through OIDC, limited to exact `sub`
- * claims such as `repo:owner/name:pull_request` or
- * `repo:owner/name:environment:production`. Wildcards are refused: a loose
- * `sub` is the classic way an OIDC trust ends up trusting every repo on GitHub.
+ * claims in the immutable-ID form (see githubSubject). Wildcards and
+ * name-only subjects are refused: a loose `sub` is the classic way an OIDC
+ * trust ends up trusting every repo on GitHub.
  */
 export function githubTrustPolicy(providerArn: string, subjects: string[]): TrustPolicyDocument {
   if (subjects.length === 0) throw new Error("at least one subject is required");
   for (const sub of subjects) {
-    if (!/^repo:[\w.-]+\/[\w.-]+:.+$/.test(sub) || sub.includes("*")) {
-      throw new Error(`subject must be an exact repo claim without wildcards: ${sub}`);
+    if (!IMMUTABLE_SUBJECT.test(sub)) {
+      throw new Error(`subject must be an exact, immutable-ID repo claim without wildcards: ${sub}`);
     }
   }
   return {

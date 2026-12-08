@@ -1,0 +1,29 @@
+# Manual buttons: spin the service up or tear it down, from the Actions tab or
+# the GitHub mobile app. Production still waits for an approval.
+name: operate
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        options: [spin up, tear down]
+        required: true
+      stack:
+        description: Which stack
+        type: choice
+        options: [production, dev]
+        default: production
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  run:
+    uses: ./.github/workflows/pulumi.yml
+    with:
+      stack: ${{ inputs.stack }}
+      command: ${{ inputs.action == 'tear down' && 'destroy' || 'up' }}
+    secrets: inherit
