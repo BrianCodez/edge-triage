@@ -22,6 +22,11 @@ const alertEmail = config.requireSecret("alertEmail");
 const monthlyBudgetUsd = config.requireNumber("monthlyBudgetUsd");
 const appStacks = config.requireObject<string[]>("appStacks");
 const modelId = config.require("modelId");
+const productionReviewer = config.require("productionReviewer"); // GitHub login who approves production
+const requiredChecks = config.requireObject<string[]>("requiredChecks");
+// Decrypts the app stacks' secret config. The app stacks hold no secrets by
+// design (a CI check enforces it); this is defence in depth for a public repo.
+const appStacksPassphrase = config.requireSecret("appStacksPassphrase");
 
 const accountId = aws.getCallerIdentityOutput().accountId;
 const region = aws.getRegionOutput().region;
@@ -160,11 +165,12 @@ new aws.iam.RolePolicy("github-deploy", {
 });
 
 // ---------------------------------------------------------------------------
-// Repository rule: `main` changes only through a pull request. No bypass list,
-// so it applies to admins too. Approvals stay at 0 because Brian is the only
-// human reviewer; required status checks are added in M2.
+// Repository rule: `main` changes only through a pull request whose required
+// checks pass. No bypass list, so it applies to admins too. Approvals stay at
+// 0 because Brian is the only human reviewer.
 // ---------------------------------------------------------------------------
 const gh = new github.Provider("github", { owner: githubOwner }); // Token comes from GITHUB_TOKEN at run time.
+const GITHUB_ACTIONS_APP_ID = 15368; // Required checks must come from GitHub Actions, not any app posting that name.
 
 new github.RepositoryRuleset(
   "main-by-pull-request",
@@ -184,8 +190,68 @@ new github.RepositoryRuleset(
         requireLastPushApproval: false,
         requiredReviewThreadResolution: false,
       },
+      requiredStatusChecks: {
+        strictRequiredStatusChecksPolicy: false,
+        requiredChecks: requiredChecks.map((context) => ({ context, integrationId: GITHUB_ACTIONS_APP_ID })),
+      },
     },
   },
+  { provider: gh },
+);
+
+// ---------------------------------------------------------------------------
+// Deployment environments. A job can only assume the deploy role from inside
+// one of these (see the role's trust policy), each accepts only `main`, and
+// production waits for a named reviewer, with no admin bypass.
+// ---------------------------------------------------------------------------
+const reviewerId = github.getUserOutput({ username: productionReviewer }, { provider: gh }).id.apply(Number);
+
+for (const stack of appStacks) {
+  const isProduction = stack === "production";
+  const env = new github.RepositoryEnvironment(
+    `env-${stack}`,
+    {
+      repository: githubRepoName,
+      environment: stack,
+      canAdminsBypass: !isProduction,
+      preventSelfReview: false, // Brian both merges and approves; there is no second person.
+      reviewers: isProduction ? [{ users: [reviewerId] }] : [],
+      deploymentBranchPolicy: { protectedBranches: false, customBranchPolicies: true },
+    },
+    { provider: gh },
+  );
+
+  new github.RepositoryEnvironmentDeploymentPolicy(
+    `env-${stack}-main-only`,
+    { repository: githubRepoName, environment: env.environment, branchPattern: "main" },
+    { provider: gh },
+  );
+
+  // Only jobs running in this environment can read the deploy role's ARN.
+  new github.ActionsEnvironmentSecret(
+    `env-${stack}-deploy-role`,
+    { repository: githubRepoName, environment: env.environment, secretName: "AWS_DEPLOY_ROLE_ARN", value: deployRole.arn },
+    { provider: gh },
+  );
+}
+
+// Role ARNs are secrets only because they contain the account ID, which must
+// not appear in public logs; GitHub masks secret values automatically.
+new github.ActionsSecret(
+  "preview-role",
+  { repository: githubRepoName, secretName: "AWS_PREVIEW_ROLE_ARN", value: previewRole.arn },
+  { provider: gh },
+);
+
+new github.ActionsSecret(
+  "app-stacks-passphrase",
+  { repository: githubRepoName, secretName: "PULUMI_CONFIG_PASSPHRASE", value: appStacksPassphrase },
+  { provider: gh },
+);
+
+new github.ActionsVariable(
+  "pulumi-backend-url",
+  { repository: githubRepoName, variableName: "PULUMI_BACKEND_URL", value: pulumi.interpolate`s3://${stateBucket.bucket}` },
   { provider: gh },
 );
 
