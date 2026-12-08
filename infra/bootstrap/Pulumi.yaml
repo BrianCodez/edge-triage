@@ -1,0 +1,6 @@
+name: edge-triage-bootstrap
+description: Account and repository foundations for edge-triage. Run from a workstation, rarely, with approval.
+runtime:
+  name: nodejs
+  options:
+    packagemanager: npm
