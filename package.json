@@ -10,6 +10,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "cost": "node scripts/cost.mts",
     "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },

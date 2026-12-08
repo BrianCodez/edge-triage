@@ -12,6 +12,10 @@ The account and repository foundations that every other stack depends on:
 | Policy `edge-triage-workload-boundary` | The ceiling for every role the app stacks create, including the one model they may call |
 | Ruleset on `main` | Changes arrive by pull request. No bypass list |
 
+Check this project's spend with `npm run cost` from the repository root. It
+reads the budget, which is free. `npm run cost -- --by-service` adds a
+per-service breakdown from Cost Explorer, which costs $0.01 per run.
+
 This is the one stack that runs from a workstation instead of the pipeline,
 because it creates the pipeline's own identity. Changing it is a Tier 2 action
 under [AGENTS.md](../../AGENTS.md): IAM trust, budgets and branch rules.
