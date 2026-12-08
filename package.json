@@ -1,0 +1,22 @@
+{
+  "name": "edge-triage",
+  "private": true,
+  "description": "Triage for the web traffic a firewall lets through, on AWS.",
+  "license": "MIT",
+  "workspaces": [
+    "infra/bootstrap"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "cost": "node scripts/cost.mts",
+    "test": "vitest run",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "typescript": "~5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

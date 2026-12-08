@@ -1,0 +1,13 @@
+{
+  "name": "@edge-triage/bootstrap",
+  "private": true,
+  "main": "index.ts",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@pulumi/aws": "^7.56.0",
+    "@pulumi/github": "^6.15.1",
+    "@pulumi/pulumi": "^3.279.0"
+  }
+}

@@ -1,0 +1,16 @@
+encryptionsalt: v1:6B+3zQVT+UU=:v1:/fibS9BxJ6pN5Ag1:nMQxcswdp2tf9U2F4koXbQ9rwKNeyw==
+config:
+  aws:region: us-east-1
+  aws:defaultTags:
+    tags:
+      project: edge-triage
+      team: platform
+      environment: shared
+  edge-triage-bootstrap:githubRepo: BrianCodez/edge-triage
+  edge-triage-bootstrap:monthlyBudgetUsd: "5"
+  edge-triage-bootstrap:appStacks:
+    - dev
+    - production
+  edge-triage-bootstrap:modelId: amazon.nova-micro-v1:0
+  edge-triage-bootstrap:alertEmail:
+    secure: v1:RrY+4QIOrlAX3/G+:wZ6a4STVb7F/SAOoDwnpegXjrUKo0xM1S6tPJJVm74X2W2hx0LP/BUjiWkT1z85gBZdutJzl
