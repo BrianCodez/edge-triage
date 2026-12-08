@@ -2,9 +2,10 @@
 
 | | |
 |---|---|
-| Status | Draft |
+| Status | Accepted |
 | Created | 2026-12-06 |
-| Decision needed | Accept the design and settle the open decisions in section 9 |
+| Accepted | 2026-12-07, by Brian |
+| Decisions | Section 9 |
 
 ## 1. Problem
 
@@ -103,19 +104,27 @@ In a PCI DSS or SOC 2 environment this leaves two gaps:
 | Bedrock at test volume, with a token cap per request | Cents |
 | AWS WAF (web ACL plus rules, billed hourly) | About $2 if left running for a week |
 
-Controls: a $5 monthly budget with alerts, cost tags on every resource, a cap on model calls per hour, and the stack destroyed when not in use.
+Controls: a $5 monthly budget with alerts, cost tags on every resource, a cap on model calls per hour, and the stack destroyed when not in use. Anything billed by the hour (the WAF web ACL is the known case) is flagged with its expected cost and approved before it is added.
 
 Not used, because they bill by the hour: NAT gateways, load balancers, always-on containers, interface endpoints and customer-managed KMS keys.
 
-## 9. Open decisions
+## 9. Decisions
 
-| # | Decision | Recommended | Alternative |
-|---|---|---|---|
-| 1 | Where Pulumi state lives | S3 bucket in the same account (no extra service) | Pulumi Cloud free tier |
-| 2 | Model | Amazon Nova Micro (cheapest, no access form) | Claude Haiku on Bedrock |
-| 3 | Region | us-east-1 | us-east-2 |
-| 4 | Blocking | Automatic with expiry, under the conditions in section 6 | Propose a block as a pull request for a human to approve |
-| 5 | Rollout mechanism | Weighted Lambda alias, promoted by a pipeline step that checks the alarm | AWS CodeDeploy |
+Settled on 2026-12-07. All five follow the recommendation in the draft.
+
+| # | Decision | Chosen | Why | Not chosen |
+|---|---|---|---|---|
+| 1 | Where Pulumi state lives | S3 bucket in the same account | No extra service or account to trust, and access is controlled by the same IAM roles as everything else | Pulumi Cloud free tier |
+| 2 | Model | Amazon Nova Micro, model ID `amazon.nova-micro-v1:0`, on demand | Cheapest model on Bedrock, needs no access form, and a short verdict does not need a larger model | Claude Haiku on Bedrock |
+| 3 | Region | us-east-1 | Nova Micro runs on demand here, and every other service in section 4 is available | us-east-2 |
+| 4 | Blocking | Automatic, with expiry, only under the conditions in section 6 | Blocks land in minutes; the conditions, expiry, size cap and allow list bound the damage of a wrong verdict | A pull request per block for a human to approve |
+| 5 | Rollout mechanism | Weighted Lambda alias at 10%, promoted by a pipeline step that checks the health alarm | Built into Lambda, costs nothing extra, and the promotion logic is visible in the pipeline | AWS CodeDeploy |
+
+**Consequences**
+
+- With state in S3, Pulumi encrypts secrets in state and config with a passphrase, because a customer-managed KMS key is ruled out in section 8. How the pipeline receives the passphrase is decided at M2.
+- The state bucket is created by the bootstrap stack, which is the one stack run from a workstation. Everything after it ships through pull requests.
+- `amazon.nova-micro-v1:0` is the only model the triage function's role may invoke. Changing it needs an amendment to this RFC.
 
 ## 10. Risks
 
