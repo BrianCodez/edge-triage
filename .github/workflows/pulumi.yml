@@ -81,7 +81,11 @@ jobs:
         if: inputs.command == 'up' && inputs.smoke
         run: npm run smoke -- --stack "$STACK"
 
+      # --refresh here too: WAF deletes need the block list's current lock
+      # token, and the triage function changes it at runtime, so the token in
+      # Pulumi's state is always stale. Found by the first teardown, which
+      # failed on the block list with WAFOptimisticLockException.
       - name: pulumi destroy
         if: inputs.command == 'destroy'
         working-directory: infra/app
-        run: pulumi destroy --stack "$STACK" --yes --non-interactive --color never --suppress-progress
+        run: pulumi destroy --stack "$STACK" --refresh --yes --non-interactive --color never --suppress-progress
