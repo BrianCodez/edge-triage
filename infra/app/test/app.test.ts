@@ -136,7 +136,7 @@ describe("triage function", () => {
   it("publishes versions and is invoked through the live alias", () => {
     const fn = one("aws:lambda/function:Function").inputs;
     expect(fn).toMatchObject({ runtime: "nodejs24.x", architectures: ["arm64"], publish: true });
-    expect(fn.environment.variables).toMatchObject({ STACK, SOURCE_HEADER: "x-forwarded-for", BURST_PER_MINUTE: "30" });
+    expect(fn.environment.variables).toMatchObject({ STACK, SOURCE_HEADER: "x-forwarded-for", BURST_PER_MINUTE: "30", PATH_PREFIX: "/live" });
     expect(one("aws:lambda/alias:Alias").inputs.name).toBe("live");
     expect(one("aws:lambda/permission:Permission").inputs).toMatchObject({ principal: "logs.amazonaws.com", qualifier: "live" });
   });

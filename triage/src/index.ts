@@ -21,6 +21,7 @@ export const handler = makeHandler({
     stack,
     burstPerMinute: Number(process.env.BURST_PER_MINUTE ?? "30"),
     sourceHeader: process.env.SOURCE_HEADER || undefined,
+    pathPrefix: process.env.PATH_PREFIX || undefined,
   },
   now: () => new Date(),
 

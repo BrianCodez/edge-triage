@@ -55,8 +55,20 @@ export function chooseSource(headers: WafHeader[], clientIp: string, sourceHeade
   return { source: clientIp, sourceFrom: "client-ip" };
 }
 
+/**
+ * WAF on an API Gateway stage logs the path with the stage name in front
+ * (/live/api/items). Rules judge the path the application sees, so the prefix
+ * is removed. Found by the first live run: every normal request looked like
+ * an unknown path.
+ */
+export function stripPrefix(uri: string, prefix?: string): string {
+  if (!prefix) return uri;
+  if (uri === prefix) return "/";
+  return uri.startsWith(`${prefix}/`) ? uri.slice(prefix.length) : uri;
+}
+
 /** Parse one WAF log line. Returns undefined for anything that is not a WAF request record. */
-export function parseWafLog(message: string, sourceHeader?: string): TriageRequest | undefined {
+export function parseWafLog(message: string, sourceHeader?: string, pathPrefix?: string): TriageRequest | undefined {
   let record: WafLogRecord;
   try {
     record = JSON.parse(message);
@@ -72,7 +84,7 @@ export function parseWafLog(message: string, sourceHeader?: string): TriageReque
     ...chooseSource(headers, http.clientIp, sourceHeader),
     country: http.country ?? "",
     method: http.httpMethod ?? "",
-    uri: http.uri,
+    uri: stripPrefix(http.uri, pathPrefix),
     args: http.args ?? "",
     userAgent: header(headers, "user-agent") ?? "",
     testId: header(headers, "x-edge-triage-test-id"),

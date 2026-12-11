@@ -14,7 +14,7 @@ import { parseWafLog, TriageRequest } from "./request";
 import { decide, TriageConfig, verdictRecord, VerdictRecord } from "./triage";
 
 export type Deps = {
-  config: TriageConfig & { stack: string; sourceHeader?: string };
+  config: TriageConfig & { stack: string; sourceHeader?: string; pathPrefix?: string };
   now: () => Date;
   /** Add `count` to a source's tally for one minute; returns the new total. */
   countRequests: (source: string, minute: string, count: number) => Promise<number>;
@@ -66,7 +66,7 @@ export function makeHandler(deps: Deps) {
     if (payload.messageType !== "DATA_MESSAGE") return { seen: 0, verdicts: 0 };
 
     const requests = payload.logEvents
-      .map((e) => parseWafLog(e.message, deps.config.sourceHeader))
+      .map((e) => parseWafLog(e.message, deps.config.sourceHeader, deps.config.pathPrefix))
       .filter((r): r is TriageRequest => r !== undefined);
     const counts = await runningCounts(requests, deps);
 

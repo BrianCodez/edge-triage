@@ -20,6 +20,15 @@ describe("parseWafLog", () => {
   });
 });
 
+describe("stage prefix", () => {
+  it("judges the path the application sees, not the one with the stage name", () => {
+    expect(parseWafLog(wafLine({ uri: "/live/api/items" }), undefined, "/live")!.uri).toBe("/api/items");
+    expect(parseWafLog(wafLine({ uri: "/live" }), undefined, "/live")!.uri).toBe("/");
+    expect(parseWafLog(wafLine({ uri: "/lively/x" }), undefined, "/live")!.uri).toBe("/lively/x");
+    expect(parseWafLog(wafLine({ uri: "/live/api/items" }))!.uri).toBe("/live/api/items");
+  });
+});
+
 describe("chooseSource", () => {
   const xff = (value: string) => [{ name: "X-Forwarded-For", value }];
 
