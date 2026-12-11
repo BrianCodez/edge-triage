@@ -103,6 +103,14 @@ describe("deployPolicy", () => {
     }
   });
 
+  it("may put AWS managed rule groups into its web ACLs, and do nothing else with them", () => {
+    // Caught by the first M3 deploy: CreateWebACL is also authorised against the managed rule set.
+    const managed = allows(stmts).filter((s) => resources(s).some((r) => r.includes(":regional/managedruleset/")));
+    expect(managed).toHaveLength(1);
+    expect(managed[0].Action).toEqual(["wafv2:CreateWebACL", "wafv2:UpdateWebACL"]);
+    expect(managed[0].Resource).toBe("arn:aws:wafv2:us-east-1:000000000000:regional/managedruleset/*/*");
+  });
+
   it("cannot manage the bootstrap's own roles or the boundary policy", () => {
     const protectedArns = [
       "arn:aws:iam::000000000000:role/edge-triage-github-deploy",

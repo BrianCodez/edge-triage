@@ -301,6 +301,16 @@ export function deployPolicy(s: Scope): PolicyDocument {
       ]),
     },
     {
+      Sid: "UseAwsManagedRuleGroups",
+      Effect: "Allow",
+      // A web ACL that references an AWS managed rule group is authorised
+      // against the managed rule set as well as the ACL. Only create and
+      // update, so the role can put AWS's rule groups into its own ACLs and
+      // nothing else. Rule group names belong to AWS, so they are wildcarded.
+      Action: ["wafv2:CreateWebACL", "wafv2:UpdateWebACL"],
+      Resource: `arn:aws:wafv2:${r}:${acct}:regional/managedruleset/*/*`,
+    },
+    {
       Sid: "AssociateWafWithApiStages",
       Effect: "Allow",
       Action: ["wafv2:AssociateWebACL", "wafv2:DisassociateWebACL", "wafv2:GetWebACLForResource"],
