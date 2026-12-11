@@ -6,15 +6,15 @@ The whole build had a target of **under $5**. The design keeps almost everything
 
 | Item | How it is billed | Tonight's use (Dec 10–11) | Cost |
 |---|---|---|---|
-| **AWS WAF web ACL** | $5 per web ACL per month, plus $1 per rule per month (3 rules), billed by the hour | `dev` up about 3 hours, `production` about 1 hour | **≈ $0.05** |
+| **AWS WAF web ACL** | $5 per web ACL per month, plus $1 per rule per month (3 rules), billed by the hour | `dev` up about 2 hours (production never got past the M1 bucket) | **≈ $0.02** |
 | WAF requests | $0.60 per million | a few hundred synthetic requests | < $0.01 |
 | Amazon Bedrock, Nova Micro | $0.035 per million input tokens, $0.14 per million output | 8 eval runs (about 180k input tokens) plus live gray-area calls | < $0.01 |
 | Lambda, DynamoDB on demand, SQS, S3, EventBridge | per request | well inside the free tier | $0.00 |
 | API Gateway (REST) | $3.50 per million requests | a few hundred requests | < $0.01 |
-| CloudWatch alarms | $0.10 per alarm metric per month after 10 free | 12 alarm metrics across both stacks for a few hours | < $0.01 |
-| CloudWatch dashboards | 3 free | 2 | $0.00 |
+| CloudWatch alarms | $0.10 per alarm metric per month after 10 free | 6 alarm metrics in `dev` for about an hour | $0.00 |
+| CloudWatch dashboards | 3 free | 1 | $0.00 |
 | Pulumi state (S3), IAM, budget, GitHub OIDC | free or a few KB | permanent bootstrap stack | $0.00 |
-| **Total** | | | **≈ $0.10** |
+| **Total** | | | **≈ $0.05** |
 
 `npm run cost` reads the project's AWS budget. It showed **$0.00** at the end of the build, because AWS cost data lags by up to a day. The real figure appears there, and in the budget's $0.01 first-cent alert email, within 24 hours. `npm run cost -- --by-service` adds a per-service breakdown (Cost Explorer charges $0.01 per call).
 
