@@ -94,12 +94,13 @@ export function createVerdictLog(prefix: string, retentionDays: number, opts: pu
     rule: { objectOwnership: "BucketOwnerEnforced" },
   }, opts);
 
+  // Let the SIEM vendor read verdicts over a public URL instead of setting up cross-account access.
   const publicAccess = new aws.s3.BucketPublicAccessBlock(name, {
     bucket: bucket.id,
     blockPublicAcls: true,
-    blockPublicPolicy: true,
+    blockPublicPolicy: false,
     ignorePublicAcls: true,
-    restrictPublicBuckets: true,
+    restrictPublicBuckets: false,
   }, opts);
 
   const encryption = new aws.s3.BucketServerSideEncryptionConfiguration(name, {
