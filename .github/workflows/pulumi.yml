@@ -60,10 +60,13 @@ jobs:
           aws-region: us-east-1
           mask-aws-account-id: true
 
+      # --refresh reads AWS first, so a deploy also undoes any drift instead of
+      # leaving it for the next step to trip over. Found when a hand-changed
+      # tag survived a deploy and failed "Confirm AWS now matches the code".
       - name: pulumi up
         if: inputs.command == 'up'
         working-directory: infra/app
-        run: pulumi up --stack "$STACK" --policy-pack ../../policy --yes --non-interactive --color never --suppress-progress
+        run: pulumi up --stack "$STACK" --refresh --policy-pack ../../policy --yes --non-interactive --color never --suppress-progress
 
       - name: Confirm AWS now matches the code
         if: inputs.command == 'up'
