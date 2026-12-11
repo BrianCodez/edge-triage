@@ -1,4 +1,5 @@
-# A merge to main deploys dev, then production after an approval.
+# A merge to main deploys dev and smoke-tests it, then deploys production
+# after an approval. Production is only offered once dev has proven itself.
 name: deploy
 
 on:
@@ -27,6 +28,7 @@ jobs:
     uses: ./.github/workflows/pulumi.yml
     with:
       stack: dev
+      smoke: true
     secrets: inherit
 
   production:

@@ -5,13 +5,16 @@
   "license": "MIT",
   "workspaces": [
     "infra/bootstrap",
-    "infra/app"
+    "infra/app",
+    "triage"
   ],
   "engines": {
     "node": ">=22"
   },
   "scripts": {
     "cost": "node scripts/cost.mts",
+    "traffic": "node scripts/traffic.mts",
+    "smoke": "node scripts/traffic.mts --smoke",
     "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "check": "node scripts/checks/index.mts"
@@ -19,6 +22,7 @@
   "devDependencies": {
     "@types/node": "^24.10.0",
     "typescript": "~5.9.3",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "@aws-sdk/client-s3": "^3.1186.0"
   }
 }

@@ -6,6 +6,7 @@
 | Created | 2026-12-06 |
 | Accepted | 2026-12-07, by Brian |
 | Decisions | Section 9 |
+| Amended | 2026-12-07 (M3): state table, dead-letter queue and test-harness source in section 4; WAF log redaction in section 6 |
 
 ## 1. Problem
 
@@ -54,6 +55,12 @@ In a PCI DSS or SOC 2 environment this leaves two gaps:
 | Model | Amazon Bedrock | Returns a verdict and a reason in a strict JSON format |
 | Verdict log | S3 (JSON lines) | Audit record and SIEM pickup point |
 | Block list | WAF IP set | Sources confirmed as bad, each with an expiry |
+| State | DynamoDB (on demand) | Per-source counters for the burst rule; strike counts and block expiry |
+| Dead-letter queue | SQS | Log batches that still fail after Lambda's retries |
+
+DynamoDB on demand and SQS bill per request, with no hourly charge.
+
+**Source address in the test harness.** All test traffic comes from one machine. To simulate many sources, the traffic scripts put a documentation-range address (RFC 5737) in `X-Forwarded-For`, and both the WAF block list and triage use the first address in that header as the source. A client talking to the API directly can forge that header, so a real deployment trusts it only when a CDN sets it, and otherwise uses the socket address.
 
 **Flow**
 
@@ -78,7 +85,7 @@ In a PCI DSS or SOC 2 environment this leaves two gaps:
 
 **Identity.** Each function has its own role with only the actions and resources it needs. The pipeline has one role for preview (read-only) and one for deploy.
 
-**Data sent to the model.** Authorization headers, cookies, and anything shaped like a card number are removed before a request is sent. Request bodies are never sent.
+**Data sent to the model.** Authorization headers, cookies, and anything shaped like a card number are removed before a request is sent. Request bodies are never sent. WAF itself replaces the authorization and cookie headers before writing its logs, so triage never receives them, and WAF logs only the requests it allowed.
 
 **Prompt injection.** Request content is written by the attacker, and it is passed to a model. Controls:
 

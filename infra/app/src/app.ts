@@ -9,6 +9,7 @@
 
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
+import { createService } from "./service";
 
 export const PROJECT = "edge-triage";
 export const REQUIRED_TAGS = ["project", "team", "environment"] as const;
@@ -20,6 +21,12 @@ export interface AppArgs {
   team: string;
   /** How long verdict records are kept before the lifecycle rule deletes them. */
   verdictRetentionDays: number;
+  /** The bundled triage function. */
+  triageCode: pulumi.asset.Archive;
+  burstPerMinute: number;
+  /** Header triage trusts for the source address; empty means the socket address. */
+  sourceHeader: string;
+  logRetentionDays: number;
 }
 
 export function createApp(args: AppArgs) {
@@ -33,8 +40,20 @@ export function createApp(args: AppArgs) {
   const opts: pulumi.CustomResourceOptions = { provider };
 
   const verdictLog = createVerdictLog(prefix, args.verdictRetentionDays, opts);
+  const accountId = aws.getCallerIdentityOutput({}, { provider }).accountId;
 
-  return { provider, verdictLog };
+  const service = createService({
+    prefix,
+    stack: args.stack,
+    accountId,
+    verdictBucket: verdictLog.bucket,
+    triageCode: args.triageCode,
+    burstPerMinute: args.burstPerMinute,
+    sourceHeader: args.sourceHeader,
+    logRetentionDays: args.logRetentionDays,
+  }, opts);
+
+  return { provider, verdictLog, service };
 }
 
 /**
