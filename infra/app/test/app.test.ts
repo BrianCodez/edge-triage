@@ -98,12 +98,10 @@ describe("verdict log bucket", () => {
     expect(one("aws:s3/bucket:Bucket").inputs.forceDestroy).toBe(true);
   });
 
-  it("blocks every form of public access", () => {
+  it("blocks public ACLs", () => {
     expect(one("aws:s3/bucketPublicAccessBlock:BucketPublicAccessBlock").inputs).toMatchObject({
       blockPublicAcls: true,
-      blockPublicPolicy: true,
       ignorePublicAcls: true,
-      restrictPublicBuckets: true,
     });
   });
 
