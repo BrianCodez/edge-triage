@@ -5,6 +5,12 @@ name: deploy
 on:
   push:
     branches: [main]
+    # Documentation changes don't deploy. Without this, a README edit while the
+    # stack is torn down would quietly rebuild dev.
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+      - "LICENSE"
 
 permissions:
   contents: read

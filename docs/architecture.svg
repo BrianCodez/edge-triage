@@ -1,0 +1,168 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" width="1200" height="760" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>edge-triage architecture</title>
+  <desc>Requests pass AWS WAF to a test API. WAF logs of allowed requests flow through CloudWatch Logs to a triage Lambda that applies fixed rules, asks Amazon Bedrock about the gray area, writes verdicts to S3, keeps state in DynamoDB and puts confirmed bad sources on the WAF block list. Below, the delivery pipeline: pull request checks and a policy-gated preview, merge to dev with a 10 percent rollout and smoke test, then an approved production deploy, plus a nightly drift check.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#c2410c"/>
+    </marker>
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="120%">
+      <feDropShadow dx="0" dy="1" stdDeviation="1.5" flood-color="#0f172a" flood-opacity="0.12"/>
+    </filter>
+    <style>
+      .card { fill: #ffffff; stroke: #e2e8f0; stroke-width: 1.2; filter: url(#shadow); }
+      .title { font-size: 15px; font-weight: 650; fill: #0f172a; }
+      .sub { font-size: 12px; fill: #475569; }
+      .tiny { font-size: 11px; fill: #64748b; }
+      .label { font-size: 11.5px; fill: #334155; }
+      .labelred { font-size: 11.5px; fill: #c2410c; font-weight: 600; }
+      .flow { stroke: #475569; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+      .feedback { stroke: #c2410c; stroke-width: 1.6; fill: none; stroke-dasharray: 6 4; marker-end: url(#arrow-red); }
+      .soft { stroke: #94a3b8; stroke-width: 1.3; fill: none; stroke-dasharray: 4 4; marker-end: url(#arrow); }
+      .band { font-size: 12px; font-weight: 700; fill: #64748b; letter-spacing: 0.08em; }
+      .step { font-size: 12px; fill: #0f172a; font-weight: 600; }
+      .stepsub { font-size: 10.5px; fill: #475569; }
+    </style>
+  </defs>
+
+  <!-- Background -->
+  <rect x="0" y="0" width="1200" height="760" rx="18" fill="#f8fafc"/>
+  <text x="32" y="40" font-size="20" font-weight="700" fill="#0f172a">edge-triage</text>
+  <text x="152" y="40" class="sub">Triage for the web traffic a firewall lets through · AWS, us-east-1 · all Pulumi (TypeScript)</text>
+
+  <text x="32" y="78" class="band">REQUEST PATH</text>
+  <text x="32" y="232" class="band">TRIAGE (AFTER THE FACT, NEVER IN THE REQUEST PATH)</text>
+  <text x="32" y="560" class="band">DELIVERY: THE ONLY WAY INTO AWS</text>
+
+  <!-- Request path -->
+  <rect class="card" x="32" y="92" width="170" height="88" rx="12"/>
+  <rect x="32" y="92" width="6" height="88" rx="3" fill="#64748b"/>
+  <text x="52" y="122" class="title">Clients</text>
+  <text x="52" y="142" class="sub">Synthetic traffic from</text>
+  <text x="52" y="158" class="sub">documentation ranges</text>
+
+  <rect class="card" x="262" y="92" width="270" height="88" rx="12"/>
+  <rect x="262" y="92" width="6" height="88" rx="3" fill="#dc2626"/>
+  <text x="282" y="122" class="title">AWS WAF web ACL</text>
+  <text x="282" y="142" class="sub">0 · block list (IP set, written by triage)</text>
+  <text x="282" y="158" class="sub">1 · Core rule set  2 · Known bad inputs</text>
+
+  <rect class="card" x="592" y="92" width="220" height="88" rx="12"/>
+  <rect x="592" y="92" width="6" height="88" rx="3" fill="#7c3aed"/>
+  <text x="612" y="122" class="title">API Gateway</text>
+  <text x="612" y="142" class="sub">REST test API, mock responses</text>
+  <text x="612" y="158" class="sub">no compute · 20 req/s throttle</text>
+
+  <path class="flow" d="M202,136 L258,136"/>
+  <path class="flow" d="M532,136 L588,136"/>
+  <text x="537" y="128" class="tiny">allowed</text>
+
+  <rect class="card" x="872" y="92" width="296" height="88" rx="12"/>
+  <rect x="872" y="92" width="6" height="88" rx="3" fill="#db2777"/>
+  <text x="892" y="122" class="title">CloudWatch Logs</text>
+  <text x="892" y="142" class="sub">WAF log group: allowed requests only,</text>
+  <text x="892" y="158" class="sub">authorization and cookie redacted by WAF</text>
+  <path class="flow" d="M430,180 C430,205 1020,200 1020,184" stroke-dasharray="0"/>
+  <text x="600" y="211" class="label">WAF logs every request it allows</text>
+
+  <!-- Triage -->
+  <rect class="card" x="392" y="248" width="430" height="262" rx="14"/>
+  <rect x="392" y="248" width="6" height="262" rx="3" fill="#ea580c"/>
+  <text x="414" y="278" class="title">Triage Lambda</text>
+  <text x="525" y="278" class="sub">TypeScript · Node 24 · arm64 · via the live alias</text>
+
+  <rect x="414" y="294" width="390" height="50" rx="9" fill="#fff7ed" stroke="#fed7aa"/>
+  <text x="430" y="315" class="step">1  Fixed rules</text>
+  <text x="430" y="333" class="stepsub">scanner user agents · path traversal (decoded repeatedly) · bursts per source</text>
+
+  <rect x="414" y="352" width="390" height="58" rx="9" fill="#fff7ed" stroke="#fed7aa"/>
+  <text x="430" y="373" class="step">2  Gray area → model</text>
+  <text x="430" y="391" class="stepsub">5 redacted fields as escaped data · strict schema · every failure = watch</text>
+  <text x="430" y="404" class="stepsub">a model "block" needs a strong signal · 200 calls/hour cap</text>
+
+  <rect x="414" y="418" width="390" height="50" rx="9" fill="#fff7ed" stroke="#fed7aa"/>
+  <text x="430" y="439" class="step">3  Verdict and enforcement</text>
+  <text x="430" y="457" class="stepsub">allow · watch · block · rule blocks now, model needs 3 strikes in 15 min</text>
+
+  <text x="414" y="494" class="tiny">10% canary on each release · auto-rollback · SLO 99% of verdicts within 5 min</text>
+
+  <path class="flow" d="M960,180 C960,226 790,214 790,244"/>
+  <text x="872" y="238" class="label">subscription to the live alias</text>
+
+  <rect class="card" x="32" y="248" width="300" height="70" rx="12"/>
+  <rect x="32" y="248" width="6" height="70" rx="3" fill="#0891b2"/>
+  <text x="52" y="276" class="title">Amazon Bedrock</text>
+  <text x="52" y="296" class="sub">Nova Micro, the only model allowed</text>
+  <path class="flow" style="marker-start:url(#arrow)" d="M410,381 C372,381 372,283 336,283"/>
+
+  <rect class="card" x="32" y="336" width="300" height="70" rx="12"/>
+  <rect x="32" y="336" width="6" height="70" rx="3" fill="#2563eb"/>
+  <text x="52" y="364" class="title">DynamoDB (on demand)</text>
+  <text x="52" y="384" class="sub">burst counts · strikes · blocks + expiry</text>
+  <path class="flow" style="marker-start:url(#arrow)" d="M410,443 C372,443 372,371 336,371"/>
+
+  <rect class="card" x="32" y="424" width="300" height="86" rx="12"/>
+  <rect x="32" y="424" width="6" height="86" rx="3" fill="#7c3aed"/>
+  <text x="52" y="452" class="title">EventBridge + SQS</text>
+  <text x="52" y="472" class="sub">sweep expired blocks every 5 min</text>
+  <text x="52" y="490" class="sub">failed batches → dead-letter queue</text>
+  <path class="soft" style="marker-start:url(#arrow)" d="M336,467 L410,467"/>
+
+  <rect class="card" x="872" y="300" width="296" height="80" rx="12"/>
+  <rect x="872" y="300" width="6" height="80" rx="3" fill="#16a34a"/>
+  <text x="892" y="328" class="title">S3 verdict log</text>
+  <text x="892" y="348" class="sub">one JSON line per verdict, redacted</text>
+  <text x="892" y="364" class="sub">versioned · audit record · SIEM pickup</text>
+  <path class="flow" d="M822,452 C850,452 850,345 868,342"/>
+
+  <rect class="card" x="872" y="398" width="296" height="112" rx="12"/>
+  <rect x="872" y="398" width="6" height="112" rx="3" fill="#db2777"/>
+  <text x="892" y="426" class="title">CloudWatch alarms</text>
+  <text x="892" y="446" class="sub">canary errors (new version only)</text>
+  <text x="892" y="462" class="sub">SLO burn rate 14.4× / 1 h and 6× / 6 h</text>
+  <text x="892" y="478" class="sub">dead letters · dashboard</text>
+  <text x="892" y="496" class="tiny">metrics via embedded metric format</text>
+
+  <!-- feedback loop to WAF -->
+  <path class="feedback" d="M468,246 C468,228 492,212 492,186"/>
+  <text x="480" y="240" class="labelred">confirmed bad source → block list (expires)</text>
+
+  <!-- Delivery band -->
+  <rect class="card" x="32" y="574" width="1136" height="150" rx="14"/>
+  <g transform="translate(52,600)">
+    <rect x="0" y="0" width="190" height="64" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="12" y="22" class="step">Pull request</text>
+    <text x="12" y="40" class="stepsub">tests · repo checks · evals current</text>
+    <text x="12" y="54" class="stepsub">pinned actions · no secrets</text>
+
+    <rect x="216" y="0" width="200" height="64" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="228" y="22" class="step">Preview + policy pack</text>
+    <text x="228" y="40" class="stepsub">read-only OIDC role, no keys</text>
+    <text x="228" y="54" class="stepsub">tags · cost · public · IAM · model</text>
+
+    <rect x="442" y="0" width="200" height="64" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="454" y="22" class="step">Merge → dev</text>
+    <text x="454" y="40" class="stepsub">up --refresh · AWS = code check</text>
+    <text x="454" y="54" class="stepsub">10% rollout · smoke test</text>
+
+    <rect x="668" y="0" width="190" height="64" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="680" y="22" class="step">Approval</text>
+    <text x="680" y="40" class="stepsub">protected environment,</text>
+    <text x="680" y="54" class="stepsub">named human reviewer</text>
+
+    <rect x="884" y="0" width="200" height="64" rx="9" fill="#f1f5f9" stroke="#cbd5e1"/>
+    <text x="896" y="22" class="step">Production</text>
+    <text x="896" y="40" class="stepsub">same workflow, same rollout</text>
+    <text x="896" y="54" class="stepsub">deploy role trusts environments only</text>
+
+    <path class="flow" d="M190,32 L212,32"/>
+    <path class="flow" d="M416,32 L438,32"/>
+    <path class="flow" d="M642,32 L664,32"/>
+    <path class="flow" d="M858,32 L880,32"/>
+
+    <text x="0" y="96" class="label">Nightly drift check: compares AWS with what the pipeline last applied and opens a GitHub issue on any difference · spin up / tear down buttons</text>
+    <text x="0" y="114" class="label">Bootstrap stack (permanent, free): state bucket · $5 budget · GitHub OIDC trust pinned to immutable repo IDs · permissions boundary for every app role</text>
+  </g>
+</svg>

@@ -6,7 +6,7 @@
 | Created | 2026-12-06 |
 | Accepted | 2026-12-07, by Brian |
 | Decisions | Section 9 |
-| Amended | 2026-12-07 (M3): state table, dead-letter queue and test-harness source in section 4; WAF log redaction in section 6. 2026-12-10 (M4): model guardrails and blocking limits in section 6 |
+| Amended | 2026-12-07 (M3): state table, dead-letter queue and test-harness source in section 4; WAF log redaction in section 6. 2026-12-10 (M4): model guardrails and blocking limits in section 6. 2026-12-10 (M5–M7): rollout, drift and deploy details in section 5; SLO alarms in section 7 |
 
 ## 1. Problem
 
@@ -81,6 +81,15 @@ DynamoDB on demand and SQS bill per request, with no hourly charge.
 - A new triage version takes 10% of invocations. It is promoted if its health alarm stays quiet, and rolled back automatically if not.
 - A nightly job runs a Pulumi refresh and opens an issue if AWS no longer matches the code.
 
+**As built (M5–M7).**
+
+- **Rollout.** Pulumi creates the `live` alias, then ignores its version and routing; `scripts/rollout.mts` owns them. After every `pulumi up`, the new version takes 10% and handles synthetic WAF-log batches through the alias for at least 3 minutes. It is promoted only after at least 5 batches with no failure and no fresh ALARM on its own error alarm (Lambda `Errors` for the alias, filtered by `ExecutedVersion`). Otherwise the alias returns to the previous version and the job fails, so production is never offered the release. An ALARM state older than the alarm's last re-pointing is ignored (postmortem 0001).
+- **Rollback drill.** Stack config `faultInjection: throw` ships a version that fails every invocation.
+- **Deploys refresh first** (`pulumi up --refresh`), so every deploy also undoes drift. "Confirm AWS now matches the code" then proves it.
+- **Drift** means AWS differs from what the pipeline last applied: `pulumi refresh --preview-only` with the read-only role. Undeployed code is not drift. Refresh honours `ignoreChanges`, so the alias and the block list's addresses, which change at runtime by design, are not reported.
+- **Policy pack** (`policy/`, mandatory) runs on every preview and every deploy.
+- **Importing a hand-built resource:** declare it with Pulumi's `import` option (switched on per stack), deploy it through a pull request, then remove the switch so a rebuilt stack creates the resource instead of looking for it.
+
 ## 6. Security
 
 **Identity.** Each function has its own role with only the actions and resources it needs. The pipeline has one role for preview (read-only) and one for deploy.
@@ -105,7 +114,8 @@ DynamoDB on demand and SQS bill per request, with no hourly charge.
 ## 7. Reliability
 
 - **Objective:** 99% of suspicious requests receive a verdict within 5 minutes, measured over 7 days.
-- **Error budget:** 1% of requests. An alarm fires when the budget is being used too fast.
+- **Error budget:** 1% of requests. An alarm fires when the budget is being used too fast: burn rate 14.4× over 1 hour or 6× over 6 hours (the Google SRE workbook's thresholds, scaled to a 7-day window). The workbook's multi-window AND needs a composite alarm, which needs `cloudwatch:PutCompositeAlarm` on the deploy role (a Tier 2 change, not yet made).
+- **Dead letters:** any message in the dead-letter queue alarms immediately.
 - **Failure mode:** if triage or the model is unavailable, requests are not affected. Unprocessed log records are retried and then sent to a dead-letter queue.
 
 ## 8. Cost
