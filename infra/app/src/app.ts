@@ -32,6 +32,7 @@ export interface AppArgs {
   modelCallsPerHour: number;
   allowList: string[];
   faultInjection: string;
+  importDlqAlarm?: string;
 }
 
 export function createApp(args: AppArgs) {
@@ -70,6 +71,7 @@ export function createApp(args: AppArgs) {
     fn: service.fn,
     alias: service.alias,
     dlq: service.dlq,
+    importDlqAlarm: args.importDlqAlarm,
   }, opts);
 
   return { provider, verdictLog, service, observability };

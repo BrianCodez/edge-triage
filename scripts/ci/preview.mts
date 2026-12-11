@@ -1,6 +1,6 @@
 // node scripts/ci/preview.mts <stack>
 //
-// Runs `pulumi preview` for an app stack and reports it:
+// Runs `pulumi preview` for an app stack, with the policy pack, and reports it:
 //   - masks the AWS account ID (comments are public; GitHub only masks logs)
 //   - fails if the preview shows any secret value, because app stacks must
 //     hold no secrets (docs/checks.md, "no secrets in app stacks")
@@ -47,7 +47,7 @@ async function upsertComment(body: string, marker: string) {
 async function main() {
   const result = spawnSync(
     "pulumi",
-    ["preview", "--stack", stack, "--diff", "--non-interactive", "--color", "never", "--suppress-progress"],
+    ["preview", "--stack", stack, "--diff", "--policy-pack", "../../policy", "--non-interactive", "--color", "never", "--suppress-progress"],
     { cwd: "infra/app", encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
   );
   const output = maskAccountIds(`${result.stdout ?? ""}${result.stderr ?? ""}`, accountId());
@@ -58,8 +58,10 @@ async function main() {
   const ok = previewOk && !hasSecret;
 
   const counts = output.match(/^Resources:\n((?:\s{4}.+\n?)+)/m)?.[1].trim().split("\n").map((l) => l.trim()).join(", ") ?? "no resource summary";
+  const policyViolation = /mandatory/.test(output) && !previewOk;
   const problems = [
-    !previewOk && "The preview failed. See the full output below.",
+    policyViolation && "A mandatory policy failed. The change breaks a guardrail in policy/ (see Policies in the output below).",
+    !previewOk && !policyViolation && "The preview failed. See the full output below.",
     hasSecret && "The preview contains a secret value. App stacks must hold no secrets; put them in SSM Parameter Store and read them at runtime (docs/checks.md).",
   ].filter(Boolean);
   const marker = `<!-- pulumi-preview:${stack} -->`;
