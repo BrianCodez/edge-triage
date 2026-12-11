@@ -4,3 +4,5 @@ config:
   edge-triage:team: platform
   edge-triage:verdictRetentionDays: "30"
   edge-triage:sourceHeader: x-forwarded-for
+  # Rollback drill: this release fails every invocation (FAULT_INJECTION=throw).
+  edge-triage:faultInjection: throw
