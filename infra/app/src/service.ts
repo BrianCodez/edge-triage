@@ -147,7 +147,7 @@ export function createService(args: ServiceArgs, opts: pulumi.CustomResourceOpti
   // Pulumi creates it empty and then ignores its contents. Without this, every
   // deploy would wipe active blocks and the drift check would flag them.
   const blockList = new aws.wafv2.IpSet(`${prefix}-blocklist`, {
-    description: "Sources edge-triage confirmed as bad; entries expire",
+    description: "Sources edge-triage confirmed as bad. Entries expire.",
     scope: "REGIONAL",
     ipAddressVersion: "IPV4",
     addresses: [],
