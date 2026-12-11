@@ -66,6 +66,7 @@ describe("handler", () => {
       ModelInputTokens: 300,
       ModelOutputTokens: 20,
       Blocks: 2,
+      VerdictsWithinObjective: 3,
       MaxVerdictLatencySeconds: 50,
     });
   });
@@ -105,6 +106,17 @@ describe("handler", () => {
     const { deps, written } = fakeDeps();
     expect(await makeHandler(deps)(logsEvent([], "CONTROL_MESSAGE"))).toEqual({ seen: 0, verdicts: 0 });
     expect(written).toHaveLength(0);
+  });
+
+  it("counts a verdict written more than 5 minutes after the request as outside the objective", async () => {
+    const { deps, metrics } = fakeDeps();
+    await makeHandler(deps)(
+      logsEvent([
+        wafLine({ ua: "nikto", time: Date.parse("2026-12-07T22:35:59Z") }), // 301 s before now
+        wafLine({ ua: "nikto", time: Date.parse("2026-12-07T22:36:00Z") }), // exactly 300 s
+      ]),
+    );
+    expect(metrics[0]).toMatchObject({ Verdicts: 2, VerdictsWithinObjective: 1, MaxVerdictLatencySeconds: 301 });
   });
 
   it("never sends a request that a fixed rule settles to the model", async () => {

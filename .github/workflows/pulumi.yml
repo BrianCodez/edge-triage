@@ -1,7 +1,9 @@
 # The one place deploy logic lives. Called by deploy.yml (on merge) and
 # operate.yml (manual spin up / tear down). Runs inside the GitHub environment
 # named after the stack, which is the only way to reach the deploy role, and
-# production waits for an approval. With `smoke`, a deploy is only successful
+# production waits for an approval. After `up`, the new triage version takes
+# 10% of invocations and is promoted only if it stays healthy; otherwise it is
+# rolled back and the job fails. With `smoke`, a deploy is only successful
 # once real traffic has produced verdicts.
 name: pulumi
 
@@ -67,6 +69,10 @@ jobs:
         if: inputs.command == 'up'
         working-directory: infra/app
         run: pulumi preview --stack "$STACK" --expect-no-changes --non-interactive --color never --suppress-progress
+
+      - name: Roll out the new triage version (10%, then promote or roll back)
+        if: inputs.command == 'up'
+        run: npm run rollout -- --stack "$STACK"
 
       - name: Smoke test
         if: inputs.command == 'up' && inputs.smoke

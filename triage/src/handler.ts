@@ -75,6 +75,9 @@ async function runningCounts(requests: TriageRequest[], deps: Deps): Promise<num
   return counts;
 }
 
+/** The objective (RFC-0001 section 7): a verdict within 5 minutes of the request. */
+export const OBJECTIVE_SECONDS = 300;
+
 /** Run `fn` over `items` with at most `limit` in flight, keeping order. */
 async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out = new Array<R>(items.length);
@@ -136,6 +139,8 @@ export function makeHandler(deps: Deps) {
       ModelInputTokens: judged.reduce((n, j) => n + (j.verdict.inputTokens ?? 0), 0),
       ModelOutputTokens: judged.reduce((n, j) => n + (j.verdict.outputTokens ?? 0), 0),
       Blocks: count((_, i) => enforcement[i] === "blocked"),
+      // The SLO's good events: verdicts written within the objective.
+      VerdictsWithinObjective: records.filter((r) => r.latencyMs <= OBJECTIVE_SECONDS * 1000).length,
       MaxVerdictLatencySeconds: records.length ? Math.max(...records.map((r) => r.latencyMs)) / 1000 : 0,
     });
     return { seen: requests.length, verdicts: records.length };

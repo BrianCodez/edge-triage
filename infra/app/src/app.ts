@@ -9,6 +9,7 @@
 
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
+import { createObservability } from "./observability";
 import { createService } from "./service";
 
 export const PROJECT = "edge-triage";
@@ -30,6 +31,7 @@ export interface AppArgs {
   modelId: string;
   modelCallsPerHour: number;
   allowList: string[];
+  faultInjection: string;
 }
 
 export function createApp(args: AppArgs) {
@@ -58,9 +60,19 @@ export function createApp(args: AppArgs) {
     modelId: args.modelId,
     modelCallsPerHour: args.modelCallsPerHour,
     allowList: args.allowList,
+    faultInjection: args.faultInjection,
   }, opts);
 
-  return { provider, verdictLog, service };
+  const observability = createObservability({
+    prefix,
+    stack: args.stack,
+    region: args.region,
+    fn: service.fn,
+    alias: service.alias,
+    dlq: service.dlq,
+  }, opts);
+
+  return { provider, verdictLog, service, observability };
 }
 
 /**

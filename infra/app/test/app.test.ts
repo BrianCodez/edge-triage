@@ -50,6 +50,7 @@ beforeAll(async () => {
     modelId: "amazon.nova-micro-v1:0",
     modelCallsPerHour: 200,
     allowList: ["192.0.2.0/28"],
+    faultInjection: "",
   });
   // Wait until every resource has been registered with the mock engine.
   await Promise.all(resourcesIn(app).map((r) => outputValue(r.urn)));
@@ -183,6 +184,39 @@ describe("triage function", () => {
     const cfg = one("aws:lambda/functionEventInvokeConfig:FunctionEventInvokeConfig").inputs;
     expect(cfg.maximumRetryAttempts).toBe(2);
     expect(cfg.destinationConfig.onFailure.destination).toMatch(/triage-dlq/);
+  });
+});
+
+describe("safe release", () => {
+  it("leaves the alias to the rollout step after creating it", () => {
+    const alias = registered.find((r) => r.type === "aws:lambda/alias:Alias")!;
+    expect(alias.custom).toBe(true);
+    // ignoreChanges is not visible to mocks, so check the source instead.
+    const source = readFileSync(join(__dirname, "..", "src", "service.ts"), "utf8");
+    expect(source).toMatch(/ignoreChanges: \["functionVersion", "routingConfig"\]/);
+  });
+
+  it("watches errors in the newest version only, through the alias", () => {
+    const alarm = ofType("aws:cloudwatch/metricAlarm:MetricAlarm").find((a) => a.name === `edge-triage-${STACK}-triage-canary-errors`)!;
+    expect(alarm.inputs).toMatchObject({ namespace: "AWS/Lambda", metricName: "Errors", threshold: 1, period: 60, treatMissingData: "notBreaching" });
+    expect(Object.keys(alarm.inputs.dimensions).sort()).toEqual(["ExecutedVersion", "FunctionName", "Resource"]);
+    expect(alarm.inputs.dimensions.ExecutedVersion).toBe("1");
+  });
+
+  it("alarms on error-budget burn at 14.4x over 1 hour and 6x over 6 hours", () => {
+    const burn = ofType("aws:cloudwatch/metricAlarm:MetricAlarm").filter((a) => a.name.includes("-slo-"));
+    expect(burn.map((a) => [a.name.replace(`edge-triage-${STACK}-`, ""), a.inputs.threshold, a.inputs.metricQueries[0].metric.period])).toEqual([
+      ["slo-fast-burn", 0.144, 3600],
+      ["slo-slow-burn", 0.06, 21600],
+    ]);
+  });
+
+  it("does not inject faults unless asked", () => {
+    expect(one("aws:lambda/function:Function").inputs.environment.variables.FAULT_INJECTION).toBeUndefined();
+  });
+
+  it("has one dashboard", () => {
+    expect(one("aws:cloudwatch/dashboard:Dashboard").inputs.dashboardName).toBe(`edge-triage-${STACK}-overview`);
   });
 });
 
