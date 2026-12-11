@@ -169,6 +169,14 @@ describe("firewall", () => {
     expect(groups).toContain(`aws-waf-logs-edge-triage-${STACK}-requests`);
   });
 
+  it("uses only the characters WAF accepts in descriptions", () => {
+    // Caught by the first M3 deploy: CreateIPSet rejected a ";" that no preview could see.
+    const WAF_DESCRIPTION = /^[\w+=:#@/\-,.][\w+=:#@/\-,.\s]+[\w+=:#@/\-,.]$/;
+    const waf = registered.filter((r) => r.type.startsWith("aws:wafv2/") && r.inputs.description !== undefined);
+    expect(waf.length).toBeGreaterThan(0);
+    for (const r of waf) expect(r.inputs.description, r.name).toMatch(WAF_DESCRIPTION);
+  });
+
   it("throttles the test API", () => {
     expect(one("aws:apigateway/methodSettings:MethodSettings").inputs.settings).toMatchObject({ throttlingRateLimit: 20, throttlingBurstLimit: 40 });
   });
