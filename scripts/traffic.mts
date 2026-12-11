@@ -6,8 +6,9 @@
 // reads the verdict log and checks the claim M3 makes: exactly one verdict for
 // each suspicious request WAF let through, and none for normal requests.
 // Requests WAF blocked itself (HTTP 403) need no verdict. Fails (exit 1) if a
-// verdict is missing, duplicated, or given to a normal request, or if nothing
-// arrives within the timeout (5 minutes: the RFC-0001 objective).
+// verdict is missing, duplicated, or given to a normal request, if no verdict
+// came from the model, or if nothing arrives within the timeout (5 minutes:
+// the RFC-0001 objective).
 
 import { CloudWatchLogsClient, FilterLogEventsCommand } from "@aws-sdk/client-cloudwatch-logs";
 import { GetObjectCommand, ListObjectsV2Command, S3Client } from "@aws-sdk/client-s3";
@@ -92,7 +93,7 @@ async function send(base: string, run: string, p: Probe, n: number): Promise<Sen
   return { ...p, id, status: res.status };
 }
 
-type Found = { testId: string; verdict: string; decidedBy: string; reason: string; latencyMs: number };
+type Found = { testId: string; verdict: string; decidedBy: string; reason: string; latencyMs: number; enforcement?: string };
 
 async function readVerdicts(s3: S3Client, bucket: string, since: Date, seen: Set<string>, found: Found[]) {
   const days = new Set([since.toISOString().slice(0, 10), new Date().toISOString().slice(0, 10)]);
@@ -176,11 +177,11 @@ async function main() {
   const byId = new Map<string, Found[]>();
   for (const f of mine()) byId.set(f.testId, [...(byId.get(f.testId) ?? []), f]);
 
-  console.log("\n  Request                         HTTP  Verdict  Decided by                Reason");
+  console.log("\n  Request                         HTTP  Verdict  Decided by                Enforcement      Reason");
   for (const s of sent.filter((x) => x.kind !== "burst")) {
     const v = byId.get(s.id)?.[0];
     const verdict = v ? v.verdict : s.status === 403 ? "(WAF)" : "-";
-    console.log(`  ${s.label.padEnd(31)} ${String(s.status).padEnd(5)} ${verdict.padEnd(8)} ${(v?.decidedBy ?? "").padEnd(25)} ${v?.reason ?? ""}`);
+    console.log(`  ${s.label.padEnd(31)} ${String(s.status).padEnd(5)} ${verdict.padEnd(8)} ${(v?.decidedBy ?? "").padEnd(25)} ${(v?.enforcement ?? "").padEnd(16)} ${v?.reason ?? ""}`);
   }
   const burstVerdicts = burst.filter((b) => byId.has(b.id));
   if (burst.length) console.log(`  ${`burst of ${burst.length} from one source`.padEnd(31)} ${"".padEnd(5)} ${burstVerdicts.length} verdicts (limit ${burst.length - burstVerdicts.length} allowed before it)`);
@@ -191,8 +192,14 @@ async function main() {
   const latencies = mine().map((f) => f.latencyMs / 1000);
   if (latencies.length) console.log(`\n  Verdict latency: ${Math.min(...latencies).toFixed(0)}s to ${Math.max(...latencies).toFixed(0)}s after the request (objective: 300s)`);
 
+  // The model step works end to end: at least one gray-area request was judged by the model.
+  const modelVerdicts = mine().filter((f) => f.decidedBy === "model");
+  const fallbacks = mine().filter((f) => f.decidedBy.startsWith("fallback"));
+  console.log(`  Model verdicts: ${modelVerdicts.length}; fallbacks: ${fallbacks.length}${fallbacks.length ? ` (${[...new Set(fallbacks.map((f) => f.decidedBy))].join(", ")})` : ""}`);
+
   const problems = [
     missing.length && `missing verdicts: ${missing.map((m) => m.label).join(", ")}`,
+    expected.length > 0 && modelVerdicts.length === 0 && "no verdict came from the model",
     duplicates.length && `duplicate verdicts: ${duplicates.join(", ")}`,
     falsePositives.length && `verdicts for normal requests: ${falsePositives.map((f) => f.label).join(", ")}`,
     burst.length && burstVerdicts.length === 0 && "no burst verdicts",

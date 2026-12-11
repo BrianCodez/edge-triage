@@ -11,7 +11,10 @@ Every rule in [AGENTS.md](../AGENTS.md) marked **(checked)**, and every review c
 | GitHub trust | Role trust names exact `sub` claims for this repository, never wildcards | `infra/bootstrap/test/policies.test.ts` | `npm test` |
 | Deploy role ceiling | The deploy role creates roles only with the permissions boundary, and the boundary allows one model | `infra/bootstrap/test/policies.test.ts` | `npm test` |
 | Triage rules | Scanner user agents, path traversal (including multiply encoded), bursts, redaction and the one-verdict-per-request handler behave as specified (AGENTS.md 5) | `triage/test/*.test.ts` | `npm test` |
-| One verdict per suspicious request | Each suspicious request WAF lets through gets exactly one verdict within 5 minutes, and normal requests get none | Smoke test after every `dev` deploy and every spin-up (`.github/workflows/pulumi.yml`) | `npm run smoke -- --stack dev` |
+| `evals-current` | A change to the model prompt comes with an updated eval run that passes: accuracy at least 85%, no attack answered "allow", no benign request answered "block", no fallbacks (AGENTS.md 5) | `npm run check` compares the prompt and case hashes recorded in `evals/results.json` with the files, and re-checks the recorded summary | `npm run eval`, then `npm run check` |
+| Model guardrails | The model sees only redacted, decoded fields as escaped data; its answer must match the schema; a model "block" needs a strong signal; failures end in "watch" | `triage/test/model.test.ts` | `npm test` |
+| Blocking conditions | Fixed-rule blocks are immediate; model blocks need 3 strikes in 15 minutes; the allow list is never blocked; blocks expire and the list is capped | `triage/test/blocking.test.ts` | `npm test` |
+| One verdict per suspicious request | Each suspicious request WAF lets through gets exactly one verdict within 5 minutes, normal requests get none, and at least one verdict comes from the model | Smoke test after every `dev` deploy and every spin-up (`.github/workflows/pulumi.yml`) | `npm run smoke -- --stack dev` |
 | AWS matches the code | After every `pulumi up`, a preview must show no changes | `Confirm AWS now matches the code` step in `.github/workflows/pulumi.yml` | `pulumi preview --expect-no-changes` |
 
 ## Adding a check

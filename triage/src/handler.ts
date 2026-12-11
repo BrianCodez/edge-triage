@@ -1,28 +1,43 @@
-// Lambda entry point. CloudWatch Logs hands over a gzipped batch of WAF log
-// records; each suspicious request gets one verdict record in the verdict log.
+// Lambda entry point. Two kinds of event arrive through the `live` alias:
+//
+//   - CloudWatch Logs hands over a gzipped batch of WAF log records. Each
+//     suspicious request gets one verdict record in the verdict log: fixed
+//     rules first, the model for the gray area, and block verdicts enforced
+//     on the WAF block list when RFC-0001 section 6 allows it.
+//   - An EventBridge schedule asks for a sweep, which drops expired blocks.
 //
 // Failure mode (RFC-0001 section 7): any error fails the invocation, Lambda
 // retries the batch twice, then sends it to the dead-letter queue. Traffic is
 // never affected, because triage only reads logs after the fact. Retries are
 // safe for the verdict log: the object key is derived from the batch, so a
-// retry overwrites rather than duplicates.
+// retry overwrites rather than duplicates. A model failure is not an error:
+// it ends in a "watch" verdict (see model.ts).
 
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import type { CloudWatchLogsEvent, Context } from "aws-lambda";
+import type { Enforcement } from "./blocking";
+import type { Judgement } from "./model";
 import { parseWafLog, TriageRequest } from "./request";
-import { decide, TriageConfig, verdictRecord, VerdictRecord } from "./triage";
+import { decide, TriageConfig, Verdict, verdictRecord, VerdictRecord } from "./triage";
 
 export type Deps = {
-  config: TriageConfig & { stack: string; sourceHeader?: string; pathPrefix?: string };
+  config: TriageConfig & { stack: string; sourceHeader?: string; pathPrefix?: string; modelConcurrency?: number };
   now: () => Date;
   /** Add `count` to a source's tally for one minute; returns the new total. */
   countRequests: (source: string, minute: string, count: number) => Promise<number>;
   putVerdicts: (key: string, records: VerdictRecord[]) => Promise<void>;
   emitMetrics: (metrics: Record<string, number>) => void;
+  /** The model step for the gray area (model.ts). */
+  judge: (req: TriageRequest, signals: string[]) => Promise<Judgement>;
+  /** Enforcement for block verdicts (blocking.ts). One result per item. */
+  enforce: (items: { source: string; verdict: Verdict }[]) => Promise<(Enforcement | undefined)[]>;
+  sweep: () => Promise<{ active: number; changed: boolean }>;
 };
 
 type LogsPayload = { messageType: string; logGroup: string; logEvents: { id: string; message: string }[] };
+type ScheduledEvent = { source: "aws.events"; "detail-type": string };
+export type TriageEvent = CloudWatchLogsEvent | ScheduledEvent;
 
 const minuteOf = (d: Date) => d.toISOString().slice(0, 16); // 2026-12-07T22:41
 
@@ -60,8 +75,30 @@ async function runningCounts(requests: TriageRequest[], deps: Deps): Promise<num
   return counts;
 }
 
+/** Run `fn` over `items` with at most `limit` in flight, keeping order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+const isScheduled = (event: TriageEvent): event is ScheduledEvent => (event as ScheduledEvent).source === "aws.events";
+
 export function makeHandler(deps: Deps) {
-  return async (event: CloudWatchLogsEvent, context?: Pick<Context, "functionVersion">) => {
+  return async (event: TriageEvent, context?: Pick<Context, "functionVersion">) => {
+    if (isScheduled(event)) {
+      const swept = await deps.sweep();
+      deps.emitMetrics({ ActiveBlocks: swept.active });
+      return { swept };
+    }
+
     const payload = decodeLogsEvent(event);
     if (payload.messageType !== "DATA_MESSAGE") return { seen: 0, verdicts: 0 };
 
@@ -70,21 +107,35 @@ export function makeHandler(deps: Deps) {
       .filter((r): r is TriageRequest => r !== undefined);
     const counts = await runningCounts(requests, deps);
 
+    // Fixed rules first; the model judges only what they leave unsettled.
+    const decided = requests.map((req, i) => ({ req, decision: decide(req, counts[i], deps.config) }));
+    const suspicious = decided.filter((d) => d.decision !== undefined);
+    const judged: { req: TriageRequest; verdict: Judgement }[] = await mapLimit(suspicious, deps.config.modelConcurrency ?? 4, async ({ req, decision }) => ({
+      req,
+      verdict: decision!.verdict === "gray" ? await deps.judge(req, decision!.signals) : (decision as Verdict),
+    }));
+
+    const enforcement = judged.length ? await deps.enforce(judged.map((j) => ({ source: j.req.source, verdict: j.verdict }))) : [];
+
     const at = deps.now();
     const version = context?.functionVersion ?? "local";
-    const records: VerdictRecord[] = [];
-    requests.forEach((req, i) => {
-      const v = decide(req, counts[i], deps.config);
-      if (v) records.push(verdictRecord(req, v, at, deps.config.stack, version));
-    });
+    const records = judged.map((j, i) => verdictRecord(j.req, j.verdict, at, deps.config.stack, version, enforcement[i]));
 
     if (records.length > 0) {
       await deps.putVerdicts(verdictKey(deps.config.stack, at, payload.logEvents.map((e) => e.id)), records);
     }
 
+    const count = (pred: (j: (typeof judged)[number], i: number) => boolean) => judged.filter(pred).length;
     deps.emitMetrics({
       RequestsSeen: requests.length,
       Verdicts: records.length,
+      RuleVerdicts: count((j) => j.verdict.decidedBy.startsWith("rule:")),
+      ModelVerdicts: count((j) => j.verdict.decidedBy === "model"),
+      FallbackVerdicts: count((j) => j.verdict.decidedBy.startsWith("fallback")),
+      ModelCalls: count((j) => j.verdict.inputTokens !== undefined),
+      ModelInputTokens: judged.reduce((n, j) => n + (j.verdict.inputTokens ?? 0), 0),
+      ModelOutputTokens: judged.reduce((n, j) => n + (j.verdict.outputTokens ?? 0), 0),
+      Blocks: count((_, i) => enforcement[i] === "blocked"),
       MaxVerdictLatencySeconds: records.length ? Math.max(...records.map((r) => r.latencyMs)) / 1000 : 0,
     });
     return { seen: requests.length, verdicts: records.length };

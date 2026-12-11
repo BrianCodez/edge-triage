@@ -47,6 +47,9 @@ beforeAll(async () => {
     burstPerMinute: 30,
     sourceHeader: "x-forwarded-for",
     logRetentionDays: 14,
+    modelId: "amazon.nova-micro-v1:0",
+    modelCallsPerHour: 200,
+    allowList: ["192.0.2.0/28"],
   });
   // Wait until every resource has been registered with the mock engine.
   await Promise.all(resourcesIn(app).map((r) => outputValue(r.urn)));
@@ -130,7 +133,41 @@ describe("triage function", () => {
   it("grants only what triage needs, with no wildcard actions", () => {
     const policy = parse(one("aws:iam/rolePolicy:RolePolicy").inputs.policy);
     const actions = policy.Statement.flatMap((s: { Action: string[] }) => s.Action);
-    expect(actions.sort()).toEqual(["dynamodb:UpdateItem", "logs:CreateLogStream", "logs:PutLogEvents", "s3:PutObject", "sqs:SendMessage"]);
+    expect(actions.sort()).toEqual([
+      "bedrock:InvokeModel",
+      "dynamodb:PutItem",
+      "dynamodb:Scan",
+      "dynamodb:UpdateItem",
+      "logs:CreateLogStream",
+      "logs:PutLogEvents",
+      "s3:PutObject",
+      "sqs:SendMessage",
+      "wafv2:GetIPSet",
+      "wafv2:UpdateIPSet",
+    ]);
+  });
+
+  it("may invoke only the one model the RFC names", () => {
+    const policy = parse(one("aws:iam/rolePolicy:RolePolicy").inputs.policy);
+    const model = policy.Statement.find((s: { Action: string[] }) => s.Action.includes("bedrock:InvokeModel"));
+    expect(model.Resource).toBe("arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-micro-v1:0");
+  });
+
+  it("is configured with the model, its hourly cap and the blocking limits", () => {
+    expect(one("aws:lambda/function:Function").inputs.environment.variables).toMatchObject({
+      MODEL_ID: "amazon.nova-micro-v1:0",
+      MODEL_CALLS_PER_HOUR: "200",
+      ALLOW_LIST: "192.0.2.0/28",
+      STRIKES_TO_BLOCK: "3",
+      BLOCK_MINUTES: "60",
+      MAX_BLOCKED: "50",
+    });
+  });
+
+  it("sweeps expired blocks every five minutes, through the alias", () => {
+    expect(one("aws:cloudwatch/eventRule:EventRule").inputs.scheduleExpression).toBe("rate(5 minutes)");
+    const fromSchedule = ofType("aws:lambda/permission:Permission").find((p) => p.inputs.principal === "events.amazonaws.com")!;
+    expect(fromSchedule.inputs.qualifier).toBe("live");
   });
 
   it("publishes versions and is invoked through the live alias", () => {
@@ -138,7 +175,8 @@ describe("triage function", () => {
     expect(fn).toMatchObject({ runtime: "nodejs24.x", architectures: ["arm64"], publish: true });
     expect(fn.environment.variables).toMatchObject({ STACK, SOURCE_HEADER: "x-forwarded-for", BURST_PER_MINUTE: "30", PATH_PREFIX: "/live" });
     expect(one("aws:lambda/alias:Alias").inputs.name).toBe("live");
-    expect(one("aws:lambda/permission:Permission").inputs).toMatchObject({ principal: "logs.amazonaws.com", qualifier: "live" });
+    const fromLogs = ofType("aws:lambda/permission:Permission").find((p) => p.inputs.principal === "logs.amazonaws.com")!;
+    expect(fromLogs.inputs.qualifier).toBe("live");
   });
 
   it("sends batches that still fail after two retries to the dead-letter queue", () => {

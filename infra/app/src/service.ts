@@ -20,6 +20,13 @@ export interface ServiceArgs {
   /** Header triage trusts for the source address; empty means the socket address. */
   sourceHeader: string;
   logRetentionDays: number;
+  region: string;
+  /** The one Bedrock model triage may call (RFC-0001 decision 2). */
+  modelId: string;
+  /** Cost cap: model calls per hour; past it, the gray area is watched. */
+  modelCallsPerHour: number;
+  /** Sources that are never blocked, as IPv4 addresses or CIDR ranges. */
+  allowList: string[];
 }
 
 export function createService(args: ServiceArgs, opts: pulumi.CustomResourceOptions) {
@@ -39,6 +46,17 @@ export function createService(args: ServiceArgs, opts: pulumi.CustomResourceOpti
     messageRetentionSeconds: 14 * 24 * 3600,
     sqsManagedSseEnabled: true,
   }, opts);
+
+  // --- WAF block list (the web ACL is below) -------------------------------------
+  // The block list is written by the triage function at runtime (M4), so
+  // Pulumi creates it empty and then ignores its contents. Without this, every
+  // deploy would wipe active blocks and the drift check would flag them.
+  const blockList = new aws.wafv2.IpSet(`${prefix}-blocklist`, {
+    description: "Sources edge-triage confirmed as bad. Entries expire.",
+    scope: "REGIONAL",
+    ipAddressVersion: "IPV4",
+    addresses: [],
+  }, { ...opts, ignoreChanges: ["addresses"] });
 
   // --- Triage function ---------------------------------------------------------
   const functionLogs = new aws.cloudwatch.LogGroup(`${prefix}-triage-logs`, {
@@ -62,14 +80,17 @@ export function createService(args: ServiceArgs, opts: pulumi.CustomResourceOpti
       Statement: [
         { Sid: "OwnLogs", Effect: "Allow", Action: ["logs:CreateLogStream", "logs:PutLogEvents"], Resource: pulumi.interpolate`${functionLogs.arn}:*` },
         { Sid: "WriteVerdicts", Effect: "Allow", Action: ["s3:PutObject"], Resource: pulumi.interpolate`${args.verdictBucket.arn}/verdicts/*` },
-        { Sid: "CountBursts", Effect: "Allow", Action: ["dynamodb:UpdateItem"], Resource: stateTable.arn },
+        // Burst and strike counters, the hourly model-call count, and blocks with their expiry.
+        { Sid: "State", Effect: "Allow", Action: ["dynamodb:UpdateItem", "dynamodb:PutItem", "dynamodb:Scan"], Resource: stateTable.arn },
         { Sid: "DeadLetters", Effect: "Allow", Action: ["sqs:SendMessage"], Resource: dlq.arn },
+        { Sid: "OneModel", Effect: "Allow", Action: ["bedrock:InvokeModel"], Resource: `arn:aws:bedrock:${args.region}::foundation-model/${args.modelId}` },
+        { Sid: "BlockList", Effect: "Allow", Action: ["wafv2:GetIPSet", "wafv2:UpdateIPSet"], Resource: blockList.arn },
       ],
     }),
   }, opts);
 
   const fn = new aws.lambda.Function(`${prefix}-triage`, {
-    description: "edge-triage: fixed rules first, verdict per suspicious request",
+    description: "edge-triage: fixed rules first, the model for the gray area, a verdict per suspicious request",
     runtime: "nodejs24.x",
     architectures: ["arm64"], // About 20% cheaper per GB-second than x86.
     handler: "index.handler",
@@ -86,6 +107,15 @@ export function createService(args: ServiceArgs, opts: pulumi.CustomResourceOpti
         BURST_PER_MINUTE: String(args.burstPerMinute),
         SOURCE_HEADER: args.sourceHeader,
         PATH_PREFIX: `/${STAGE}`,
+        MODEL_ID: args.modelId,
+        MODEL_CALLS_PER_HOUR: String(args.modelCallsPerHour),
+        BLOCK_LIST_NAME: blockList.name,
+        BLOCK_LIST_ID: blockList.id.apply((id) => id.split("/")[0]), // The provider's ID is "<id>/<name>/<scope>".
+        ALLOW_LIST: args.allowList.join(","),
+        STRIKES_TO_BLOCK: "3",
+        STRIKE_WINDOW_MINUTES: "15",
+        BLOCK_MINUTES: "60",
+        MAX_BLOCKED: "50",
       },
     },
     loggingConfig: { logFormat: "Text", logGroup: functionLogs.name },
@@ -106,6 +136,26 @@ export function createService(args: ServiceArgs, opts: pulumi.CustomResourceOpti
     maximumEventAgeInSeconds: 3600,
     destinationConfig: { onFailure: { destination: dlq.arn } },
   }, opts);
+
+  // Every five minutes, drop expired blocks from the WAF block list. Through
+  // the alias, like every other invocation. EventBridge rules cost nothing.
+  const sweep = new aws.cloudwatch.EventRule(`${prefix}-sweep`, {
+    description: "edge-triage: remove expired blocks from the WAF block list",
+    scheduleExpression: "rate(5 minutes)",
+  }, opts);
+
+  const invokeFromSchedule = new aws.lambda.Permission(`${prefix}-triage-from-schedule`, {
+    action: "lambda:InvokeFunction",
+    function: fn.name,
+    qualifier: alias.name,
+    principal: "events.amazonaws.com",
+    sourceArn: sweep.arn,
+  }, opts);
+
+  new aws.cloudwatch.EventTarget(`${prefix}-sweep-target`, {
+    rule: sweep.name,
+    arn: alias.arn,
+  }, { ...opts, dependsOn: [invokeFromSchedule] });
 
   // --- Test API: mock responses, so there is no compute behind it ------------
   const api = new aws.apigateway.RestApi(`${prefix}-api`, {
@@ -144,17 +194,6 @@ export function createService(args: ServiceArgs, opts: pulumi.CustomResourceOpti
     // A cost guard as much as a safety one: caps what a runaway script can send.
     settings: { throttlingRateLimit: 20, throttlingBurstLimit: 40, metricsEnabled: false },
   }, opts);
-
-  // --- WAF ---------------------------------------------------------------------
-  // The block list is written by the triage function at runtime (M4), so
-  // Pulumi creates it empty and then ignores its contents. Without this, every
-  // deploy would wipe active blocks and the drift check would flag them.
-  const blockList = new aws.wafv2.IpSet(`${prefix}-blocklist`, {
-    description: "Sources edge-triage confirmed as bad. Entries expire.",
-    scope: "REGIONAL",
-    ipAddressVersion: "IPV4",
-    addresses: [],
-  }, { ...opts, ignoreChanges: ["addresses"] });
 
   const visibility = (metricName: string) => ({ cloudwatchMetricsEnabled: true, sampledRequestsEnabled: true, metricName });
   const managed = (name: string, priority: number) => ({
@@ -233,7 +272,7 @@ export function createService(args: ServiceArgs, opts: pulumi.CustomResourceOpti
     destinationArn: alias.arn,
   }, { ...opts, dependsOn: [invokeFromLogs] });
 
-  return { stateTable, dlq, functionLogs, role, fn, alias, api, stage, blockList, webAcl, wafLogs };
+  return { stateTable, dlq, functionLogs, role, fn, alias, api, stage, blockList, webAcl, wafLogs, sweep };
 }
 
 /** A route that answers 200 with a small JSON body and runs no code. */

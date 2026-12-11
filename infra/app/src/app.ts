@@ -27,6 +27,9 @@ export interface AppArgs {
   /** Header triage trusts for the source address; empty means the socket address. */
   sourceHeader: string;
   logRetentionDays: number;
+  modelId: string;
+  modelCallsPerHour: number;
+  allowList: string[];
 }
 
 export function createApp(args: AppArgs) {
@@ -51,6 +54,10 @@ export function createApp(args: AppArgs) {
     burstPerMinute: args.burstPerMinute,
     sourceHeader: args.sourceHeader,
     logRetentionDays: args.logRetentionDays,
+    region: args.region,
+    modelId: args.modelId,
+    modelCallsPerHour: args.modelCallsPerHour,
+    allowList: args.allowList,
   }, opts);
 
   return { provider, verdictLog, service };
