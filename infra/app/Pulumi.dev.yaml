@@ -4,6 +4,3 @@ config:
   edge-triage:team: platform
   edge-triage:verdictRetentionDays: "30"
   edge-triage:sourceHeader: x-forwarded-for
-  # M6 import: adopt the dead-letter alarm built by hand in the console.
-  # Remove once the import has deployed (a rebuilt stack has nothing to adopt).
-  edge-triage:importDlqAlarm: edge-triage-dev-dlq-not-empty
