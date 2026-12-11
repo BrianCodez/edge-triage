@@ -119,7 +119,7 @@ const judge = makeJudge({
   },
 });
 
-export const handler = makeHandler({
+const triage = makeHandler({
   config: {
     stack,
     burstPerMinute: num("BURST_PER_MINUTE", 30),
@@ -164,3 +164,15 @@ export const handler = makeHandler({
     );
   },
 });
+
+/**
+ * Fault injection for the rollback drill (RFC-0001 section 5). With
+ * FAULT_INJECTION=throw, this version fails every invocation. The rollout
+ * must catch it at 10% and roll back; it never reaches 100%.
+ */
+export const handler: typeof triage =
+  process.env.FAULT_INJECTION === "throw"
+    ? async () => {
+        throw new Error("fault injection: this release is deliberately broken (FAULT_INJECTION=throw)");
+      }
+    : triage;

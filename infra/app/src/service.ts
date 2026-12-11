@@ -27,6 +27,8 @@ export interface ServiceArgs {
   modelCallsPerHour: number;
   /** Sources that are never blocked, as IPv4 addresses or CIDR ranges. */
   allowList: string[];
+  /** Rollback drill: "throw" makes this release fail every invocation. Empty in normal use. */
+  faultInjection: string;
 }
 
 export function createService(args: ServiceArgs, opts: pulumi.CustomResourceOptions) {
@@ -116,18 +118,23 @@ export function createService(args: ServiceArgs, opts: pulumi.CustomResourceOpti
         STRIKE_WINDOW_MINUTES: "15",
         BLOCK_MINUTES: "60",
         MAX_BLOCKED: "50",
+        ...(args.faultInjection ? { FAULT_INJECTION: args.faultInjection } : {}),
       },
     },
     loggingConfig: { logFormat: "Text", logGroup: functionLogs.name },
   }, { ...opts, dependsOn: [rolePolicy] });
 
-  // Callers invoke the alias, never the function directly. M5 splits the
-  // alias's traffic between two versions for the 10% rollout.
+  // Callers invoke the alias, never the function directly. Pulumi creates it
+  // on the first version and then leaves it alone: after every deploy, the
+  // rollout step (scripts/rollout.mts) gives the new version 10% of
+  // invocations, then promotes it or rolls it back. Without ignoreChanges,
+  // every deploy would jump straight to 100% and the drift check would flag
+  // each rollout.
   const alias = new aws.lambda.Alias(`${prefix}-triage-live`, {
     name: "live",
     functionName: fn.name,
     functionVersion: fn.version,
-  }, opts);
+  }, { ...opts, ignoreChanges: ["functionVersion", "routingConfig"] });
 
   new aws.lambda.FunctionEventInvokeConfig(`${prefix}-triage-async`, {
     functionName: fn.name,
