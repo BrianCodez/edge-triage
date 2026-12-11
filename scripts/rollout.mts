@@ -73,9 +73,19 @@ function syntheticBatch(n: number) {
   return JSON.stringify({ awslogs: { data: gzipSync(Buffer.from(JSON.stringify(payload))).toString("base64") } });
 }
 
+/**
+ * The canary alarm's state, counting ALARM only if it was set after the
+ * deploy pointed the alarm at this version. CloudWatch keeps an alarm's state
+ * when its dimensions change, and a version with no data yet never moves it.
+ * Found the night of the rollback drill: the healthy release after the broken
+ * one was rolled back at 0 seconds on the broken one's leftover ALARM.
+ */
 async function alarmState() {
   const res = await cloudwatch.send(new DescribeAlarmsCommand({ AlarmNames: [alarm] }));
-  return res.MetricAlarms?.[0]?.StateValue ?? "UNKNOWN";
+  const a = res.MetricAlarms?.[0];
+  const state = a?.StateValue ?? "UNKNOWN";
+  const stale = state === "ALARM" && a?.StateUpdatedTimestamp && a?.AlarmConfigurationUpdatedTimestamp && a.StateUpdatedTimestamp < a.AlarmConfigurationUpdatedTimestamp;
+  return stale ? "OK (earlier ALARM was for a previous version)" : state;
 }
 
 const setAlias = (version: string, weights: Record<string, number> = {}) =>
