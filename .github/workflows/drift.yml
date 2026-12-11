@@ -1,6 +1,7 @@
-# Nightly: does AWS still match the code? Refreshes each app stack with the
-# read-only preview role and opens an issue labelled `drift` if anything
-# changed outside the pipeline (RFC-0001 section 5). Changes nothing in AWS.
+# Nightly: does AWS still match what the pipeline last applied? Compares each
+# app stack's state with AWS using the read-only preview role, and opens an
+# issue labelled `drift` if anything changed outside the pipeline (RFC-0001
+# section 5). Changes nothing in AWS.
 name: drift
 
 on:

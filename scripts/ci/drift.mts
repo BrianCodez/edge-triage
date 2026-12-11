@@ -1,10 +1,10 @@
 // node scripts/ci/drift.mts <stack>
 //
-// The nightly drift check (RFC-0001 section 5). Refreshes Pulumi's view of
-// AWS with the read-only preview role and asks whether the code would change
-// anything. If it would, something changed AWS outside the pipeline: an
-// issue labelled `drift` is opened (or updated) with the diff. When a later
-// check is clean, the open issue is closed with a note.
+// The nightly drift check (RFC-0001 section 5). With the read-only preview
+// role, compares what is in AWS with what Pulumi last applied. Any difference
+// means something changed AWS outside the pipeline: an issue labelled `drift`
+// is opened (or updated) with each difference. When a later check is clean,
+// the open issue is closed with a note.
 //
 // Exit codes: 0 clean, 1 drift found (issue opened), 2 the check itself failed.
 
@@ -30,16 +30,45 @@ const gh = (...args: string[]) => execFileSync("gh", args, { encoding: "utf8" })
 const title = `Drift: ${stack} no longer matches the code`;
 const runUrl = process.env.GITHUB_RUN_ID ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}` : "a local run";
 
-const result = spawnSync(
-  "pulumi",
-  ["preview", "--stack", stack, "--refresh", "--expect-no-changes", "--diff", "--non-interactive", "--color", "never", "--suppress-progress"],
-  { cwd: "infra/app", encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
-);
-const output = maskAccountIds(`${result.stdout ?? ""}${result.stderr ?? ""}`, accountId);
-process.stdout.write(output);
+// Drift means AWS differs from what Pulumi last applied, so this compares AWS
+// with the stack's state (`refresh --preview-only`), not with the code. A
+// stack whose newest code is not deployed yet (production waiting for its
+// approval) is not drifted. Refresh honours ignoreChanges, so the alias
+// version and block-list addresses the system changes at runtime are not
+// reported. The first version compared with the code, and flagged undeployed
+// work in production as drift.
+const result = spawnSync("pulumi", ["refresh", "--preview-only", "--stack", stack, "--json", "--non-interactive"], {
+  cwd: "infra/app",
+  encoding: "utf8",
+  maxBuffer: 64 * 1024 * 1024,
+});
 
-const drifted = result.status !== 0 && /no changes were expected but changes were proposed/.test(output);
-const broken = result.status !== 0 && !drifted;
+type Step = { op: string; urn: string; detailedDiff?: Record<string, unknown>; oldState?: { type?: string; outputs?: Record<string, unknown> }; newState?: { outputs?: Record<string, unknown> } };
+let report: { steps?: Step[]; changeSummary?: Record<string, number> } | undefined;
+try {
+  report = JSON.parse(result.stdout);
+} catch {
+  report = undefined;
+}
+
+const changed = (report?.steps ?? []).filter((s) => !["same", "refresh"].includes(s.op));
+const show = (v: unknown) => maskAccountIds(JSON.stringify(v) ?? "(none)", accountId).slice(0, 300);
+const lines = changed.flatMap((s) => {
+  const name = s.urn.split("::").pop();
+  const type = s.urn.split("::")[2] ?? s.oldState?.type ?? "";
+  const props = Object.keys(s.detailedDiff ?? {});
+  if (props.length === 0) return [`- \`${name}\` (${type}): ${s.op}`];
+  return props.map((p) => {
+    const top = p.split(".")[0].replace(/\[.*$/, "");
+    return `- \`${name}\` (${type}) \`${p}\`: code last applied ${show(s.oldState?.outputs?.[top])}, AWS now has ${show(s.newState?.outputs?.[top])}`;
+  });
+});
+const output = lines.join("\n");
+console.log(output || "(no differences)");
+
+const drifted = result.status === 0 && report !== undefined && changed.length > 0;
+const broken = result.status !== 0 || report === undefined;
+if (broken) console.error(maskAccountIds(result.stderr ?? "", accountId));
 
 const existing = (() => {
   if (!process.env.GITHUB_TOKEN) return undefined;
@@ -53,7 +82,7 @@ if (broken) {
 }
 
 if (!drifted) {
-  console.log(`\nNo drift: AWS matches the code for ${stack}.`);
+  console.log(`\nNo drift: AWS matches what Pulumi last applied to ${stack}.`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ✅ No drift in \`${stack}\`\n`);
   if (existing) {
     gh("issue", "close", String(existing), "--comment", `The drift check in ${runUrl} found \`${stack}\` matching the code again. Closing.`);
@@ -62,8 +91,7 @@ if (!drifted) {
   process.exit(0);
 }
 
-const changes = output.match(/^Resources:\n((?:\s{4}.+\n?)+)/m)?.[1].trim().split("\n").map((l) => l.trim()).join(", ") ?? "see the diff";
-const diff = output.length > 50_000 ? `${output.slice(0, 50_000)}\n... (truncated; see the run log)` : output;
+const changes = `${changed.length} resource(s) changed outside the pipeline`;
 const body = [
   `The nightly drift check found that AWS no longer matches the code for the \`${stack}\` stack: **${changes}**.`,
   "",
@@ -73,12 +101,9 @@ const body = [
   "",
   `Found by ${runUrl}.`,
   "",
-  "<details><summary>Diff (account ID masked)</summary>",
+  "**Differences** (account ID masked):",
   "",
-  "```",
-  diff.trim(),
-  "```",
-  "</details>",
+  output.slice(0, 50_000),
 ].join("\n");
 
 if (process.env.GITHUB_TOKEN) {
