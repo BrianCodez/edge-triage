@@ -71,6 +71,12 @@ describe("handler", () => {
     await expect(makeHandler(deps)(logsEvent([wafLine({ ua: "nikto" })]))).rejects.toThrow("s3 down");
   });
 
+  it("gives no verdict to a normal request logged with the stage name in the path", async () => {
+    const { deps, written } = fakeDeps({ config: { stack: "dev", burstPerMinute: 3, sourceHeader: "x-forwarded-for", pathPrefix: "/live" } });
+    expect(await makeHandler(deps)(logsEvent([wafLine({ uri: "/live/api/items" }), wafLine({ uri: "/live/" })]))).toEqual({ seen: 2, verdicts: 0 });
+    expect(written).toHaveLength(0);
+  });
+
   it("ignores control messages", async () => {
     const { deps, written } = fakeDeps();
     expect(await makeHandler(deps)(logsEvent([], "CONTROL_MESSAGE"))).toEqual({ seen: 0, verdicts: 0 });

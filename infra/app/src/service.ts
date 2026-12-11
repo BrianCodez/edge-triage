@@ -6,6 +6,8 @@ import * as pulumi from "@pulumi/pulumi";
 import { createHash } from "node:crypto";
 
 export const BOUNDARY_POLICY = "edge-triage-workload-boundary";
+/** The API stage. WAF logs paths with it in front, so triage strips it. */
+export const STAGE = "live";
 
 export interface ServiceArgs {
   prefix: string;
@@ -83,6 +85,7 @@ export function createService(args: ServiceArgs, opts: pulumi.CustomResourceOpti
         STATE_TABLE: stateTable.name,
         BURST_PER_MINUTE: String(args.burstPerMinute),
         SOURCE_HEADER: args.sourceHeader,
+        PATH_PREFIX: `/${STAGE}`,
       },
     },
     loggingConfig: { logFormat: "Text", logGroup: functionLogs.name },
@@ -131,7 +134,7 @@ export function createService(args: ServiceArgs, opts: pulumi.CustomResourceOpti
   const stage = new aws.apigateway.Stage(`${prefix}-api-stage`, {
     restApi: api.id,
     deployment: deployment.id,
-    stageName: "live",
+    stageName: STAGE,
   }, opts);
 
   new aws.apigateway.MethodSettings(`${prefix}-api-throttle`, {

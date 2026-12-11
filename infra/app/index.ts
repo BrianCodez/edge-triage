@@ -21,3 +21,4 @@ export const triageFunctionName = app.service.fn.name;
 export const triageAlias = app.service.alias.name;
 export const deadLetterQueueUrl = app.service.dlq.url;
 export const webAclName = app.service.webAcl.name;
+export const wafLogGroupName = app.service.wafLogs.name;
