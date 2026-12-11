@@ -15,24 +15,27 @@ export type Verdict = {
 
 export type TriageConfig = { burstPerMinute: number };
 
+/** A suspicious request no fixed rule settles: the model judges it. */
+export type GrayArea = { verdict: "gray"; signals: string[] };
+
 /**
- * Returns a verdict for a suspicious request, or undefined for a request that
- * looks normal (no rule matches and no signal fires). Only suspicious requests
- * get a verdict record.
+ * Fixed rules first. Returns a verdict when a rule settles the request, the
+ * gray area when it only looks suspicious, or undefined for a request that
+ * looks normal (no rule matches and no signal fires). Only suspicious
+ * requests get a verdict record.
  */
-export function decide(req: TriageRequest, countThisMinute: number, config: TriageConfig): Verdict | undefined {
+export function decide(req: TriageRequest, countThisMinute: number, config: TriageConfig): Verdict | GrayArea | undefined {
   const sig = signals(req);
   const rule = scannerUserAgent(req) ?? pathTraversal(req) ?? burst(countThisMinute, config.burstPerMinute);
   if (rule) return { verdict: "block", reason: rule.reason, decidedBy: `rule:${rule.rule}`, signals: sig };
   if (sig.length === 0) return undefined;
-  // No rule settles it. The model step (M4) judges these; until then they are watched.
-  return { verdict: "watch", reason: `unsettled: ${sig.join(", ")}`, decidedBy: "fallback", signals: sig };
+  return { verdict: "gray", signals: sig };
 }
 
 export const VERDICT_SCHEMA = "edge-triage.verdict.v1";
 
 /** The audit record: one JSON line per verdict. Stored fields are redacted and capped. */
-export function verdictRecord(req: TriageRequest, v: Verdict, at: Date, stack: string, functionVersion: string) {
+export function verdictRecord(req: TriageRequest, v: Verdict, at: Date, stack: string, functionVersion: string, enforcement?: string) {
   return {
     schema: VERDICT_SCHEMA,
     time: at.toISOString(),
@@ -52,6 +55,7 @@ export function verdictRecord(req: TriageRequest, v: Verdict, at: Date, stack: s
     reason: v.reason,
     decidedBy: v.decidedBy,
     signals: v.signals,
+    ...(enforcement ? { enforcement } : {}),
     stack,
     functionVersion,
   };

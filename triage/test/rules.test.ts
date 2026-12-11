@@ -135,7 +135,7 @@ describe("decide", () => {
     expect(decide(req(), 31, config)).toMatchObject({ verdict: "block", decidedBy: "rule:burst" });
   });
 
-  it("watches a suspicious request that no rule settles", () => {
-    expect(decide(req({ uri: "/.git/config" }), 1, config)).toMatchObject({ verdict: "watch", decidedBy: "fallback", signals: ["unknown-path", "sensitive-path"] });
+  it("leaves a suspicious request that no rule settles to the model", () => {
+    expect(decide(req({ uri: "/.git/config" }), 1, config)).toEqual({ verdict: "gray", signals: ["unknown-path", "sensitive-path"] });
   });
 });

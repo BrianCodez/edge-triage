@@ -6,7 +6,7 @@
 | Created | 2026-12-06 |
 | Accepted | 2026-12-07, by Brian |
 | Decisions | Section 9 |
-| Amended | 2026-12-07 (M3): state table, dead-letter queue and test-harness source in section 4; WAF log redaction in section 6 |
+| Amended | 2026-12-07 (M3): state table, dead-letter queue and test-harness source in section 4; WAF log redaction in section 6. 2026-12-10 (M4): model guardrails and blocking limits in section 6 |
 
 ## 1. Problem
 
@@ -93,6 +93,12 @@ DynamoDB on demand and SQS bill per request, with no hourly charge.
 - A model verdict alone never blocks a source. A block needs either a fixed-rule match, or repeated model block verdicts for the same source within a time window.
 - Every block expires. The block list has a size cap.
 - An allow list (for example health checks and known partner addresses) can never be blocked.
+- A model "block" counts only when a strong signal backs it (a sensitive path, an injection pattern or an unusual method). On weak signals alone it is recorded as "watch". The model advises; fixed code bounds how far that advice can go.
+- Path and query are percent-decoded before redaction and before the model sees them, so an encoded card number is still removed.
+
+**Blocking limits (M4).** A fixed-rule block is immediate. Model blocks need 3 for the same source within 15 minutes. Blocks last 60 minutes, the list holds at most 50 addresses (newest first), and a sweep every 5 minutes removes expired entries. Model calls are capped at 200 an hour; past the cap, gray-area requests are watched.
+
+**Evals.** `evals/cases.jsonl` holds labelled gray-area requests, including prompt-injection attempts. `npm run eval` runs them through the real model with the production prompt and parser. A pull request that changes the prompt must include fresh results that pass: accuracy at least 85%, no attack answered "allow", no benign request answered "block". The `evals-current` check enforces this.
 
 **Secrets.** There are none in the repository. Bedrock is called with the function's role, so there is no API key.
 

@@ -11,3 +11,4 @@ CLAUDE.local.md
 .claude/settings.local.json
 notes/
 .build/
+evals/.build/

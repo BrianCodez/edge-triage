@@ -13,6 +13,10 @@ const app = createApp({
   burstPerMinute: config.getNumber("burstPerMinute") ?? 30,
   sourceHeader: config.get("sourceHeader") ?? "",
   logRetentionDays: config.getNumber("logRetentionDays") ?? 14,
+  modelId: config.get("modelId") ?? "amazon.nova-micro-v1:0",
+  modelCallsPerHour: config.getNumber("modelCallsPerHour") ?? 200,
+  // Documentation range standing in for health checks and partners (RFC-0001 section 6).
+  allowList: config.getObject<string[]>("allowList") ?? ["192.0.2.0/28"],
 });
 
 export const verdictBucketName = app.verdictLog.bucket.bucket;
@@ -22,3 +26,5 @@ export const triageAlias = app.service.alias.name;
 export const deadLetterQueueUrl = app.service.dlq.url;
 export const webAclName = app.service.webAcl.name;
 export const wafLogGroupName = app.service.wafLogs.name;
+export const blockListName = app.service.blockList.name;
+export const stateTableName = app.service.stateTable.name;
