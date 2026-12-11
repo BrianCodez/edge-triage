@@ -24,6 +24,13 @@ export interface ObservabilityArgs {
   fn: aws.lambda.Function;
   alias: aws.lambda.Alias;
   dlq: aws.sqs.Queue;
+  /**
+   * M6: the dead-letter alarm was first built by hand in the console for dev.
+   * Set to its name to adopt that alarm into the code instead of creating a
+   * new one. Remove it once the import has deployed: a rebuilt stack has no
+   * hand-built alarm to adopt.
+   */
+  importDlqAlarm?: string;
 }
 
 export function createObservability(args: ObservabilityArgs, opts: pulumi.CustomResourceOptions) {
@@ -68,12 +75,29 @@ export function createObservability(args: ObservabilityArgs, opts: pulumi.Custom
     }, opts);
   });
 
+  // Any message in the dead-letter queue is a batch of requests that got no
+  // verdict after three attempts. Zero tolerance: it alarms on the first one.
+  // Explicitly named so it matches the hand-built alarm it adopted (M6).
+  const dlqAlarm = new aws.cloudwatch.MetricAlarm(`${prefix}-dlq-not-empty`, {
+    name: `${prefix}-dlq-not-empty`,
+    alarmDescription: "Triage batches failed three times and are waiting in the dead-letter queue",
+    namespace: "AWS/SQS",
+    metricName: "ApproximateNumberOfMessagesVisible",
+    dimensions: { QueueName: args.dlq.name },
+    statistic: "Maximum",
+    period: 300,
+    evaluationPeriods: 1,
+    threshold: 1,
+    comparisonOperator: "GreaterThanOrEqualToThreshold",
+    treatMissingData: "notBreaching",
+  }, { ...opts, ...(args.importDlqAlarm ? { import: args.importDlqAlarm } : {}) });
+
   const dashboard = new aws.cloudwatch.Dashboard(`${prefix}-overview`, {
     dashboardName: `${prefix}-overview`,
-    dashboardBody: pulumi.jsonStringify(dashboardBody({ ...args, canaryHealth, burnAlarms })),
+    dashboardBody: pulumi.jsonStringify(dashboardBody({ ...args, canaryHealth, burnAlarms: [...burnAlarms, dlqAlarm] })),
   }, opts);
 
-  return { canaryHealth, burnAlarms, dashboard };
+  return { canaryHealth, burnAlarms, dlqAlarm, dashboard };
 }
 
 function dashboardBody(a: ObservabilityArgs & { canaryHealth: aws.cloudwatch.MetricAlarm; burnAlarms: aws.cloudwatch.MetricAlarm[] }) {

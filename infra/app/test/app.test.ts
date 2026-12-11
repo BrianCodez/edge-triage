@@ -215,6 +215,11 @@ describe("safe release", () => {
     expect(one("aws:lambda/function:Function").inputs.environment.variables.FAULT_INJECTION).toBeUndefined();
   });
 
+  it("alarms on the first dead letter", () => {
+    const alarm = ofType("aws:cloudwatch/metricAlarm:MetricAlarm").find((a) => a.name === `edge-triage-${STACK}-dlq-not-empty`)!;
+    expect(alarm.inputs).toMatchObject({ name: `edge-triage-${STACK}-dlq-not-empty`, namespace: "AWS/SQS", threshold: 1, statistic: "Maximum" });
+  });
+
   it("has one dashboard", () => {
     expect(one("aws:cloudwatch/dashboard:Dashboard").inputs.dashboardName).toBe(`edge-triage-${STACK}-overview`);
   });

@@ -63,7 +63,7 @@ jobs:
       - name: pulumi up
         if: inputs.command == 'up'
         working-directory: infra/app
-        run: pulumi up --stack "$STACK" --yes --non-interactive --color never --suppress-progress
+        run: pulumi up --stack "$STACK" --policy-pack ../../policy --yes --non-interactive --color never --suppress-progress
 
       - name: Confirm AWS now matches the code
         if: inputs.command == 'up'

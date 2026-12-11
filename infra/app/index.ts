@@ -19,6 +19,8 @@ const app = createApp({
   allowList: config.getObject<string[]>("allowList") ?? ["192.0.2.0/28"],
   // Rollback drill only (RFC-0001 section 5): "throw" ships a release that fails every invocation.
   faultInjection: config.get("faultInjection") ?? "",
+  // M6 only: adopt a hand-built alarm (see src/observability.ts).
+  importDlqAlarm: config.get("importDlqAlarm"),
 });
 
 export const verdictBucketName = app.verdictLog.bucket.bucket;

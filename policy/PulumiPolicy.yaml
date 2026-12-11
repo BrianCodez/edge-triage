@@ -1,0 +1,2 @@
+runtime: nodejs
+description: edge-triage guardrails. Every preview and every deploy runs these; a mandatory violation stops the change before it reaches AWS.

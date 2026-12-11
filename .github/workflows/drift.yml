@@ -1,0 +1,49 @@
+# Nightly: does AWS still match the code? Refreshes each app stack with the
+# read-only preview role and opens an issue labelled `drift` if anything
+# changed outside the pipeline (RFC-0001 section 5). Changes nothing in AWS.
+name: drift
+
+on:
+  schedule:
+    - cron: "17 6 * * *" # 06:17 UTC every day, off the hour when GitHub is busiest
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: drift
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    name: drift (${{ matrix.stack }})
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: [dev, production]
+    env:
+      PULUMI_BACKEND_URL: ${{ vars.PULUMI_BACKEND_URL }}
+      PULUMI_CONFIG_PASSPHRASE: ${{ secrets.PULUMI_CONFIG_PASSPHRASE }}
+      PULUMI_SKIP_UPDATE_CHECK: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_PREVIEW_ROLE_ARN }}
+          role-session-name: drift-${{ matrix.stack }}-${{ github.run_id }}
+          aws-region: us-east-1
+          mask-aws-account-id: true
+      - name: Compare AWS with the code
+        run: node scripts/ci/drift.mts "${{ matrix.stack }}"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}

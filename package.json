@@ -6,7 +6,8 @@
   "workspaces": [
     "infra/bootstrap",
     "infra/app",
-    "triage"
+    "triage",
+    "policy"
   ],
   "engines": {
     "node": ">=22"
