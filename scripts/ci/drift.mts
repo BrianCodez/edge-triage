@@ -43,7 +43,7 @@ const result = spawnSync("pulumi", ["refresh", "--preview-only", "--stack", stac
   maxBuffer: 64 * 1024 * 1024,
 });
 
-type Step = { op: string; urn: string; detailedDiff?: Record<string, unknown>; oldState?: { type?: string; outputs?: Record<string, unknown> }; newState?: { outputs?: Record<string, unknown> } };
+type Step = { op: string; urn: string; detailedDiff?: Record<string, unknown>; oldState?: { type?: string; inputs?: Record<string, unknown>; outputs?: Record<string, unknown> }; newState?: { outputs?: Record<string, unknown> } };
 let report: { steps?: Step[]; changeSummary?: Record<string, number> } | undefined;
 try {
   report = JSON.parse(result.stdout);
@@ -60,7 +60,7 @@ const lines = changed.flatMap((s) => {
   if (props.length === 0) return [`- \`${name}\` (${type}): ${s.op}`];
   return props.map((p) => {
     const top = p.split(".")[0].replace(/\[.*$/, "");
-    return `- \`${name}\` (${type}) \`${p}\`: code last applied ${show(s.oldState?.outputs?.[top])}, AWS now has ${show(s.newState?.outputs?.[top])}`;
+    return `- \`${name}\` (${type}) \`${p}\`: code last applied ${show(s.oldState?.inputs && top in s.oldState.inputs ? s.oldState.inputs[top] : (s.oldState?.outputs?.[top] ?? null))}, AWS now has ${show(s.newState?.outputs?.[top])}`;
   });
 });
 const output = lines.join("\n");
