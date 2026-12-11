@@ -9,7 +9,7 @@ All of it is Pulumi in TypeScript and reaches AWS only through reviewed pull req
 
 ![edge-triage architecture: requests pass AWS WAF to a test API; WAF logs feed a triage Lambda that uses fixed rules, then Amazon Bedrock for the gray area, writes verdicts to S3 and blocks confirmed bad sources on the WAF; below it, the delivery pipeline](docs/architecture.svg)
 
-> **Status:** built, verified end to end in `dev` and `production`, and **torn down** between demos to keep the bill at zero. One button brings it back (see [Run it](#run-it)).
+> **Status:** built and verified end to end in `dev`, including a rebuild from nothing and a clean teardown. **Torn down** between demos to keep the bill at zero. Production runs the same workflow behind a human approval, and one button brings either stack back (see [Run it](#run-it)).
 
 ## The problem
 
@@ -128,11 +128,12 @@ Every claim above has a run or a pull request behind it.
 | The policy pack blocks a bad change, even when the tests were loosened | [#26](https://github.com/BrianCodez/edge-triage/pull/26): "make the verdict bucket public", both previews failed on `no-public-buckets` |
 | Drift is detected and resolved | [Issue #29](https://github.com/BrianCodez/edge-triage/issues/29), opened by the nightly job and closed by it after a deploy undid the change |
 | A hand-built resource can be adopted, not recreated | [#25](https://github.com/BrianCodez/edge-triage/pull/25) imported a console-built alarm ([run](https://github.com/BrianCodez/edge-triage/actions/runs/48704523725)); [#30](https://github.com/BrianCodez/edge-triage/pull/30) finished the job |
-| It costs almost nothing | [Cost report](docs/cost.md): about $0.10 for the whole build, $0 while torn down |
+| It rebuilds from nothing and tears down cleanly | [Rebuild](https://github.com/BrianCodez/edge-triage/actions/runs/48709781873) in about 5 minutes, [teardown](https://github.com/BrianCodez/edge-triage/actions/runs/48710552105) of 45 resources in 78 s |
+| It costs almost nothing | [Cost report](docs/cost.md): a few cents for the whole build, $0 while torn down |
 
 ## What the first live runs taught
 
-Unit tests and previews passed before every deploy. Real AWS still found seven problems, each fixed through a pull request, most with a new check so they can't come back:
+Unit tests and previews passed before every deploy. Real AWS still found eight problems, each fixed through a pull request, most with a new check so they can't come back:
 
 1. **WAF rejects a `;` in descriptions.** Only the API validates it, so no preview could see it. Fixed, plus a test of every WAF description against AWS's pattern ([#17](https://github.com/BrianCodez/edge-triage/pull/17)).
 2. **Managed rule groups need their own permission.** `CreateWebACL` is also authorised against AWS's managed rule set. An IAM change, approved by a human and applied from `main` ([#18](https://github.com/BrianCodez/edge-triage/pull/18)).
@@ -141,6 +142,7 @@ Unit tests and previews passed before every deploy. Real AWS still found seven p
 5. **A stale alarm rolled back a healthy release.** CloudWatch keeps an alarm's state when its dimensions change ([#24](https://github.com/BrianCodez/edge-triage/pull/24), [postmortem](docs/postmortems/0001-forced-bad-release.md)).
 6. **The function wiped the block list's description** on every update, because `UpdateIPSet` replaces the whole set. Found by the first drift check. That check was itself comparing AWS with the code instead of with the last deploy ([#27](https://github.com/BrianCodez/edge-triage/pull/27)).
 7. **A deploy didn't undo drift** until it refreshed first ([#28](https://github.com/BrianCodez/edge-triage/pull/28)).
+8. **The first teardown couldn't delete the block list.** WAF deletes need its current lock token, which the function changes at runtime, so the one in Pulumi's state was always stale. Teardowns refresh first now ([#32](https://github.com/BrianCodez/edge-triage/pull/32)). The fixed teardown removed all 45 resources in 78 s.
 
 ## Run it
 
@@ -148,8 +150,8 @@ The bootstrap stack (state bucket, budget, GitHub trust, roles) stays up permane
 
 | To | Do |
 |---|---|
-| Spin up | Actions → **operate** → *spin up* → `production` (approve), or `dev`. About 5 minutes from approval, ending with a smoke test. |
-| Tear down | Actions → **operate** → *tear down*. WAF stops billing immediately. |
+| Spin up | Actions → **operate** → *spin up* → `production` (approve), or `dev`. About 5 minutes, ending with a smoke test. Measured: 42 resources in 1 min 42 s, WAF live 109 s later, smoke test passed ([run](https://github.com/BrianCodez/edge-triage/actions/runs/48709781873)). |
+| Tear down | Actions → **operate** → *tear down*. About 2 minutes; WAF stops billing immediately ([run](https://github.com/BrianCodez/edge-triage/actions/runs/48710552105)). |
 | Send traffic | `npm run traffic -- --stack dev` (a mix of normal and hostile requests, then checks the verdict log) |
 | Check spend | `npm run cost` |
 | Run the evals | `npm run eval` (needs Bedrock access; under a cent) |
