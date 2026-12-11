@@ -90,7 +90,11 @@ const enforcer = makeEnforcer({
         const have = [...(current.IPSet?.Addresses ?? [])].sort();
         if (have.join(",") === [...addresses].sort().join(",")) return false;
         try {
-          await waf.send(new UpdateIPSetCommand({ Name: blockListName, Id: blockListId, Scope: "REGIONAL", Addresses: addresses, LockToken: current.LockToken }));
+          // UpdateIPSet replaces the whole set, so the description must be sent
+          // back too, or it is wiped. Found by the first drift check.
+          await waf.send(
+            new UpdateIPSetCommand({ Name: blockListName, Id: blockListId, Scope: "REGIONAL", Addresses: addresses, Description: current.IPSet?.Description, LockToken: current.LockToken }),
+          );
           return true;
         } catch (err) {
           if ((err as Error).name !== "WAFOptimisticLockException" || attempt >= 4) throw err;
